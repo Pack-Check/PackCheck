@@ -1,0 +1,1247 @@
+@import 'tailwindcss';
+@plugin "tailwindcss-animate";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ─────────────────────────────────────────────────
+   DARK LUXURY THEME (default)
+   Deep obsidian backgrounds, luxury gold accents
+───────────────────────────────────────────────── */
+:root,
+.dark {
+  --background: oklch(0.07 0 0);
+  --foreground: oklch(0.97 0 0);
+  --card: oklch(0.09 0 0);
+  --card-foreground: oklch(0.97 0 0);
+  --popover: oklch(0.09 0 0);
+  --popover-foreground: oklch(0.97 0 0);
+  --primary: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.18 0 0);
+  --muted-foreground: oklch(0.6 0 0);
+  --accent: oklch(0.18 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.637 0.237 25.331);
+  --border: oklch(0.22 0 0);
+  --input: oklch(0.22 0 0);
+  --ring: oklch(0.439 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.269 0 0);
+  --sidebar-ring: oklch(0.439 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+
+  /* ── Luxury Design Tokens – Dark ── */
+  --lux-bg: #08080a;
+  --lux-bg-mid: #0f0f12;
+  --lux-bg-card: rgba(18, 16, 24, 0.82);
+  --lux-bg-input: #0c0c10;
+  --lux-surface: #121016;
+  --lux-border: rgba(255, 255, 255, 0.07);
+  --lux-border-subtle: rgba(255, 255, 255, 0.04);
+  --lux-border-hover: rgba(199, 168, 107, 0.35);
+  --lux-text-primary: #f0ece4;
+  --lux-text-secondary: rgba(240, 236, 228, 0.60);
+  --lux-text-muted: rgba(240, 236, 228, 0.38);
+  --lux-text-faint: rgba(240, 236, 228, 0.22);
+  --lux-gold: #c9a96e;
+  --lux-gold-bright: #e4c97e;
+  --lux-gold-dim: #8a6f40;
+  --lux-gold-bg: rgba(199, 169, 110, 0.09);
+  --lux-gold-border: rgba(199, 169, 110, 0.28);
+  --lux-green: #6fcf97;
+  --lux-green-bg: rgba(111, 207, 151, 0.09);
+  --lux-green-border: rgba(111, 207, 151, 0.22);
+  --lux-blue: #60a5fa;
+  --lux-blue-bg: rgba(91, 192, 255, 0.08);
+  --lux-blue-border: rgba(91, 192, 255, 0.20);
+  --lux-amber: #fbbf24;
+  --lux-amber-bg: rgba(251, 191, 36, 0.08);
+  --lux-amber-border: rgba(251, 191, 36, 0.20);
+  --lux-red: #f87171;
+  --lux-red-bg: rgba(239, 68, 68, 0.09);
+  --lux-red-border: rgba(239, 68, 68, 0.25);
+  --lux-header-bg: rgba(8, 8, 10, 0.90);
+  --lux-backdrop: rgba(5, 5, 7, 0.92);
+  --lux-overlay: rgba(4, 4, 6, 0.88);
+  /* Elevation shadows – dark */
+  --lux-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --lux-shadow-md: 0 8px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --lux-shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(199, 169, 110, 0.08);
+  --lux-shadow-gold: 0 0 24px rgba(199, 169, 110, 0.15), 0 4px 16px rgba(0, 0, 0, 0.40);
+  --lux-glow-gold: 0 0 40px rgba(199, 169, 110, 0.12);
+}
+
+/* ─────────────────────────────────────────────────
+   LIGHT LUXURY THEME
+   Ritz-Carlton / Four Seasons warmth — warm ivory, gold, charcoal
+   Daytime counterpart of the dark luxury experience.
+───────────────────────────────────────────────── */
+.light {
+  --background: oklch(0.982 0.007 75);
+  --foreground: oklch(0.12 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.12 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.12 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.962 0.007 75);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.944 0.008 75);
+  --muted-foreground: oklch(0.46 0 0);
+  --accent: oklch(0.944 0.008 75);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.577 0.245 27.325);
+  --border: oklch(0.88 0.015 72);
+  --input: oklch(0.972 0.008 75);
+  --ring: oklch(0.72 0.09 72);
+  --sidebar: oklch(0.972 0.007 75);
+  --sidebar-foreground: oklch(0.12 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.944 0.008 75);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.88 0.015 72);
+  --sidebar-ring: oklch(0.72 0.09 72);
+  /* Restrained luxury chart palette – gold, bronze, warm grey, ivory */
+  --chart-1: oklch(0.70 0.10 68);
+  /* warm gold */
+  --chart-2: oklch(0.58 0.07 180);
+  /* muted teal */
+  --chart-3: oklch(0.56 0.06 42);
+  /* bronze */
+  --chart-4: oklch(0.73 0.09 82);
+  /* champagne */
+  --chart-5: oklch(0.62 0.08 35);
+  /* amber */
+
+  /* ── Luxury Design Tokens – Light ── */
+  /* Warm ivory surface hierarchy — clear contrast & separation */
+  --lux-bg: #F7F5F2;
+  --lux-bg-mid: #F2EEE8;
+  --lux-bg-card: #FFFFFF;
+  --lux-bg-input: #FCFBF8;
+  --lux-surface: #EFECE6;
+
+  /* Gold-tinted borders — crisp definition and high container visibility */
+  --lux-border: rgba(163, 116, 36, 0.32);
+  --lux-border-subtle: rgba(163, 116, 36, 0.20);
+  --lux-border-hover: rgba(163, 116, 36, 0.75);
+
+  /* Rich charcoal typography — maximum crispness & readability */
+  --lux-text-primary: #0A0A0A;
+  --lux-text-secondary: rgba(10, 10, 10, 0.88);
+  --lux-text-muted: rgba(10, 10, 10, 0.72);
+  --lux-text-faint: rgba(10, 10, 10, 0.52);
+
+  /* Luxury gold — deep bronze-gold for 100% crispness on white & ivory */
+  --lux-gold: #A37424;
+  --lux-gold-bright: #B8862D;
+  --lux-gold-dim: #845a18;
+  --lux-gold-bg: rgba(163, 116, 36, 0.14);
+  --lux-gold-border: rgba(163, 116, 36, 0.45);
+
+  /* Status — rich, saturated, hospitality-grade */
+  --lux-green: #236846;
+  --lux-green-bg: rgba(35, 104, 70, 0.10);
+  --lux-green-border: rgba(35, 104, 70, 0.25);
+  --lux-blue: #1d4ed8;
+  --lux-blue-bg: rgba(29, 78, 216, 0.09);
+  --lux-blue-border: rgba(29, 78, 216, 0.22);
+  --lux-amber: #9a3412;
+  --lux-amber-bg: rgba(154, 52, 18, 0.09);
+  --lux-amber-border: rgba(154, 52, 18, 0.22);
+  --lux-red: #9f1239;
+  --lux-red-bg: rgba(159, 18, 57, 0.08);
+  --lux-red-border: rgba(159, 18, 57, 0.22);
+
+  /* Overlays */
+  --lux-header-bg: rgba(247, 245, 242, 0.94);
+  --lux-backdrop: rgba(247, 245, 242, 0.94);
+  --lux-overlay: rgba(10, 10, 10, 0.65);
+
+  /* Elevation shadows — high visibility container separation */
+  --lux-shadow-sm: 0 2px 14px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(163, 116, 36, 0.24);
+  --lux-shadow-md: 0 8px 30px rgba(0, 0, 0, 0.10), 0 0 0 1px rgba(163, 116, 36, 0.28);
+  --lux-shadow-lg: 0 24px 72px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(163, 116, 36, 0.32);
+  --lux-shadow-gold: 0 0 28px rgba(163, 116, 36, 0.22), 0 4px 16px rgba(0, 0, 0, 0.10);
+  --lux-glow-gold: 0 0 40px rgba(163, 116, 36, 0.15);
+}
+
+@theme inline {
+  --font-sans: 'Geist', 'Geist Fallback';
+  --font-mono: 'Geist Mono', 'Geist Mono Fallback';
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* Luxury tokens available as Tailwind utilities */
+  --color-lux-bg: var(--lux-bg);
+  --color-lux-bg-mid: var(--lux-bg-mid);
+  --color-lux-bg-card: var(--lux-bg-card);
+  --color-lux-bg-input: var(--lux-bg-input);
+  --color-lux-surface: var(--lux-surface);
+  --color-lux-text-primary: var(--lux-text-primary);
+  --color-lux-text-secondary: var(--lux-text-secondary);
+  --color-lux-text-muted: var(--lux-text-muted);
+  --color-lux-gold: var(--lux-gold);
+  --color-lux-gold-bright: var(--lux-gold-bright);
+  --color-lux-green: var(--lux-green);
+}
+
+html {
+  scroll-padding-top: 5rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
+  }
+
+  body {
+    background-color: transparent;
+    color: var(--lux-text-primary);
+  }
+}
+
+/* Luxury custom utilities */
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes goldPulse {
+
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lineDraw {
+  from {
+    width: 0;
+  }
+
+  to {
+    width: 100%;
+  }
+}
+
+@keyframes counterSpin {
+  from {
+    transform: rotateX(30deg);
+    opacity: 0;
+  }
+
+  to {
+    transform: rotateX(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes floatSlow {
+
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+/* ── Cart hero ambient effects (light theme) ── */
+@keyframes ringPulse {
+
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 0.75;
+  }
+}
+
+@keyframes floatParticleUp {
+  0% {
+    transform: translateY(0) translateX(0);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 0.65;
+  }
+
+  88% {
+    opacity: 0.65;
+  }
+
+  100% {
+    transform: translateY(-90px) translateX(12px);
+    opacity: 0;
+  }
+}
+
+.luxury-divider {
+  width: 40px;
+  height: 1px;
+  background: linear-gradient(to right, var(--lux-gold), transparent);
+}
+
+.gold-text {
+  color: var(--lux-gold);
+}
+
+.gold-border {
+  border-color: var(--lux-gold-border);
+}
+
+.glass-card {
+  background: rgba(18, 16, 24, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(24px);
+}
+
+.glass-card-gold {
+  background: rgba(199, 168, 107, 0.04);
+  border: 1px solid rgba(199, 168, 107, 0.18);
+  backdrop-filter: blur(24px);
+}
+
+/* Light theme overrides for glass cards */
+.light .glass-card {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(184, 134, 45, 0.14);
+  box-shadow: 0 8px 32px rgba(110, 80, 25, 0.09);
+}
+
+.light .glass-card-gold {
+  background: rgba(216, 168, 74, 0.06);
+  border: 1px solid rgba(216, 168, 74, 0.22);
+}
+
+/* ─── Premium Dashboard Components ─── */
+
+/* Refined nav button with sophisticated active state */
+.nav-button-premium {
+  @apply w-full flex items-center gap-3 px-4 py-3.5 text-[10px] uppercase tracking-[0.3em] font-medium transition-all text-left rounded-none relative;
+  color: var(--lux-text-muted);
+}
+
+.nav-button-premium:not(.active):hover {
+  color: var(--lux-text-secondary);
+  background-color: var(--lux-gold-bg);
+}
+
+.nav-button-premium.active {
+  color: var(--lux-gold);
+  background-color: var(--lux-gold-bg);
+  border-left: 3px solid var(--lux-gold);
+  padding-left: calc(1rem - 3px);
+}
+
+/* Premium sidebar indicator bar */
+.nav-indicator-bar {
+  @apply absolute left-0 top-0 bottom-0 w-0.5;
+  background-color: var(--lux-gold);
+}
+
+/* Refined metric card styling */
+.metric-card-premium {
+  @apply p-6 rounded-none backdrop-blur-md transition-all duration-300;
+  border: 1px solid var(--lux-border);
+  background-color: var(--lux-bg-card);
+  box-shadow: var(--lux-shadow-sm);
+}
+
+.metric-card-premium:hover {
+  border-color: var(--lux-border-hover);
+  box-shadow: var(--lux-shadow-md);
+}
+
+/* Refined form input styling */
+.input-premium {
+  @apply w-full border px-4 py-3 text-sm focus:outline-none rounded-none transition-colors duration-200;
+  background-color: var(--lux-bg-input);
+  border-color: var(--lux-border);
+  color: var(--lux-text-primary);
+}
+
+.input-premium:focus {
+  border-color: var(--lux-gold);
+}
+
+.input-premium::placeholder {
+  color: var(--lux-text-faint);
+}
+
+/* Refined button styling */
+.button-premium {
+  @apply inline-flex items-center justify-center gap-2 px-6 py-3 text-[10px] uppercase tracking-[0.3em] font-medium transition-all rounded-none;
+}
+
+.button-primary-premium {
+  background-color: var(--lux-gold);
+  color: var(--lux-bg);
+  box-shadow: 0 4px 16px rgba(216, 168, 74, 0.22);
+}
+
+.button-primary-premium:hover {
+  background-color: var(--lux-gold-bright);
+}
+
+.button-secondary-premium {
+  border: 1px solid var(--lux-border);
+  color: var(--lux-text-secondary);
+}
+
+.button-secondary-premium:hover {
+  border-color: var(--lux-border-hover);
+  background-color: var(--lux-gold-bg);
+  color: var(--lux-text-primary);
+}
+
+/* Premium modal overlay */
+.modal-overlay-premium {
+  @apply fixed inset-0 backdrop-blur-sm z-50;
+  background-color: var(--lux-overlay);
+}
+
+/* Premium modal content */
+.modal-content-premium {
+  @apply border rounded-none backdrop-blur-xl;
+  background-color: var(--lux-bg-mid);
+  border-color: var(--lux-border);
+  box-shadow: var(--lux-shadow-lg);
+}
+
+/* Refined table styling */
+.table-premium {
+  @apply w-full text-sm;
+  background-color: var(--lux-bg);
+}
+
+.table-premium th {
+  @apply px-6 py-4 text-left;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.3em;
+  font-weight: 500;
+  color: var(--lux-text-muted);
+  background-color: var(--lux-surface);
+  border-bottom: 1px solid var(--lux-border);
+}
+
+.table-premium td {
+  @apply px-6 py-4;
+  border-bottom: 1px solid var(--lux-border-subtle);
+  color: var(--lux-text-secondary);
+  background-color: var(--lux-bg-mid);
+}
+
+.table-premium tr:hover {
+  background-color: color-mix(in srgb, var(--lux-gold) 8%, var(--lux-bg-mid));
+}
+
+/* Status badge refined */
+.status-badge {
+  @apply inline-flex items-center gap-1.5 px-3 py-1.5 text-[9px] uppercase tracking-[0.2em] font-semibold rounded-full border;
+}
+
+.status-active {
+  color: var(--lux-green);
+  background-color: var(--lux-green-bg);
+  border-color: var(--lux-green-border);
+}
+
+.status-pending {
+  color: var(--lux-amber);
+  background-color: color-mix(in srgb, var(--lux-amber) 10%, transparent);
+  border-color: color-mix(in srgb, var(--lux-amber) 25%, transparent);
+}
+
+.status-inactive {
+  color: var(--lux-text-muted);
+  background-color: var(--lux-gold-bg);
+  border-color: var(--lux-border);
+}
+
+/* ─── Premium Modal Form Styling ─── */
+
+@layer components {
+  .form-group {
+    @apply space-y-1.5;
+  }
+
+  .form-label {
+    @apply text-[9px] uppercase tracking-[0.25em] font-medium;
+    color: var(--lux-text-muted);
+  }
+
+  .form-input,
+  .form-select {
+    @apply w-full border px-4 py-3 text-sm focus:outline-none rounded-none transition-colors duration-200;
+    background-color: var(--lux-bg-input);
+    border-color: var(--lux-border);
+    color: var(--lux-text-primary);
+  }
+
+  .form-input:focus,
+  .form-select:focus {
+    border-color: var(--lux-gold);
+  }
+
+  .form-input::placeholder,
+  .form-select::placeholder {
+    color: var(--lux-text-faint);
+  }
+
+  .toggle-button {
+    @apply flex items-center gap-2 bg-transparent px-4 py-2.5 text-[10px] uppercase tracking-[0.3em] font-semibold transition-all cursor-pointer rounded-none;
+    border: 1px solid var(--lux-gold-border);
+    color: var(--lux-gold);
+  }
+
+  .toggle-button:hover {
+    border-color: var(--lux-gold);
+    background-color: var(--lux-gold-bg);
+  }
+
+  .danger-button {
+    @apply px-3 py-2 text-[10px] uppercase tracking-[0.2em] transition-all cursor-pointer;
+    border: 1px solid var(--lux-red-border);
+    background-color: var(--lux-red-bg);
+    color: var(--lux-red);
+  }
+
+  .success-button {
+    @apply px-3 py-2 text-[10px] uppercase tracking-[0.2em] transition-all cursor-pointer;
+    border: 1px solid var(--lux-green-border);
+    background-color: var(--lux-green-bg);
+    color: var(--lux-green);
+  }
+
+  /* Toast overrides */
+  .lux-toast-success {
+    background-color: var(--lux-bg) !important;
+    border: 1px solid var(--lux-gold-border) !important;
+    color: var(--lux-text-primary) !important;
+    font-family: 'Geist', sans-serif !important;
+    border-radius: 0 !important;
+    font-size: 12px !important;
+  }
+
+  .lux-toast-error {
+    background-color: var(--lux-bg) !important;
+    border: 1px solid var(--lux-red-border) !important;
+    color: var(--lux-text-primary) !important;
+    font-family: 'Geist', sans-serif !important;
+    border-radius: 0 !important;
+    font-size: 12px !important;
+  }
+
+  .lux-toast-info {
+    background-color: var(--lux-bg) !important;
+    border: 1px solid var(--lux-gold-border) !important;
+    color: var(--lux-text-primary) !important;
+    font-family: 'Geist', sans-serif !important;
+    border-radius: 0 !important;
+    font-size: 12px !important;
+  }
+}
+
+/* ─────────────────────────────────────────────────
+   THEME-ADAPTIVE LUXURY UTILITIES
+───────────────────────────────────────────────── */
+
+/* Workspace shell */
+.lux-workspace {
+  background-color: transparent;
+  color: var(--lux-text-primary);
+  min-height: 100vh;
+}
+
+/* Header — frosted glass bar */
+.lux-header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 100 !important;
+  background-color: var(--lux-header-bg);
+  border-bottom: 1px solid var(--lux-border);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 1px 0 var(--lux-border), 0 4px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* Elevated card surface */
+.lux-card {
+  background-color: var(--lux-bg-card);
+  border: 1px solid var(--lux-border);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--lux-shadow-sm);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.lux-card:hover {
+  border-color: var(--lux-border-hover);
+  box-shadow: var(--lux-shadow-md);
+}
+
+/* Matte surface layer */
+.lux-surface {
+  background-color: var(--lux-surface);
+}
+
+/* Premium input */
+.lux-input {
+  background-color: var(--lux-bg-input);
+  border: 1px solid var(--lux-border);
+  color: var(--lux-text-primary);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.lux-input::placeholder {
+  color: var(--lux-text-faint);
+}
+
+.lux-input:hover {
+  border-color: var(--lux-border-hover);
+}
+
+.lux-input:focus {
+  border-color: var(--lux-gold);
+  box-shadow: 0 0 0 3px var(--lux-gold-bg), 0 0 12px rgba(199, 169, 110, 0.08);
+}
+
+/* Premium select */
+.lux-select {
+  background-color: var(--lux-bg-input);
+  border: 1px solid var(--lux-border);
+  color: var(--lux-text-primary);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.lux-select:hover {
+  border-color: var(--lux-border-hover);
+}
+
+.lux-select:focus {
+  border-color: var(--lux-gold);
+  box-shadow: 0 0 0 3px var(--lux-gold-bg);
+}
+
+/* Table header */
+.lux-table-header {
+  background-color: color-mix(in srgb, var(--lux-surface) 80%, var(--lux-bg));
+  border-bottom: 1px solid var(--lux-border);
+}
+
+/* Table row */
+.lux-table-row {
+  border-bottom: 1px solid var(--lux-border-subtle);
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.lux-table-row:hover {
+  background-color: color-mix(in srgb, var(--lux-gold) 5%, transparent);
+  box-shadow: inset 3px 0 0 var(--lux-gold);
+}
+
+/* Gold action button */
+.lux-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  padding: 0 1.125rem;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-weight: 600;
+  border: 1px solid var(--lux-gold-border);
+  background-color: var(--lux-gold-bg);
+  color: var(--lux-gold);
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+
+.lux-action-btn:hover {
+  background-color: var(--lux-gold);
+  color: var(--lux-bg);
+  border-color: var(--lux-gold);
+  box-shadow: var(--lux-shadow-gold);
+}
+
+.lux-action-btn:disabled {
+  cursor: not-allowed;
+  border-color: var(--lux-border-subtle);
+  background-color: transparent;
+  color: var(--lux-text-faint);
+  box-shadow: none;
+}
+
+/* Danger action button */
+.lux-action-btn-danger {
+  border-color: var(--lux-red-border);
+  background-color: var(--lux-red-bg);
+  color: var(--lux-red);
+}
+
+.lux-action-btn-danger:hover {
+  background-color: var(--lux-red);
+  color: #fff;
+  border-color: var(--lux-red);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--lux-red) 30%, transparent);
+}
+
+/* Tab button */
+.lux-tab-btn {
+  padding: 0.5rem 1.125rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-weight: 500;
+  transition: color 0.2s ease;
+  color: var(--lux-text-muted);
+  position: relative;
+}
+
+.lux-tab-btn:hover {
+  color: var(--lux-text-secondary);
+}
+
+.lux-tab-btn.active,
+.lux-tab-btn[data-active="true"] {
+  color: var(--lux-gold);
+}
+
+/* Backdrop overlay */
+.lux-overlay {
+  background-color: var(--lux-overlay);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+
+/* Modal surface */
+.lux-modal {
+  background-color: var(--lux-bg-mid);
+  border: 1px solid var(--lux-border);
+  box-shadow: var(--lux-shadow-lg);
+}
+
+/* Theme toggle */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--lux-border);
+  background-color: transparent;
+  color: var(--lux-text-muted);
+  transition: all 0.22s ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.theme-toggle:hover {
+  border-color: var(--lux-gold-border);
+  color: var(--lux-gold);
+  background-color: var(--lux-gold-bg);
+  box-shadow: 0 0 12px rgba(199, 169, 110, 0.12);
+}
+
+/* ── Selection highlight ── */
+::selection {
+  background-color: rgba(216, 168, 74, 0.22);
+  color: var(--lux-text-primary);
+}
+
+/* ── Scrollbar styling ── */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--lux-border);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--lux-gold-border);
+}
+
+/* ── Focus ring ── */
+:focus-visible {
+  outline: 1px solid var(--lux-gold);
+  outline-offset: 2px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PREMIUM BACKGROUND ATMOSPHERE SYSTEM
+   ... (preserved as-is)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Shared body styling — backgrounds managed per section via component system ── */
+body {
+  background-color: var(--lux-bg);
+  color: var(--lux-text-primary);
+}
+
+
+/* ── PRE-LOGIN SECTIONS (Backgrounds managed by component architecture in src/components/backgrounds/) ── */
+.lux-section-led,
+.lux-section-tof,
+.lux-section-dashboard,
+.lux-section-cta {
+  position: relative;
+  background: transparent;
+}
+
+/* ── POST-LOGIN: Workspace Operations Room ── */
+.light .lux-workspace {
+  position: relative;
+  background: transparent;
+}
+
+.light .lux-workspace::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 70% 40% at 90% 10%, rgba(216, 168, 74, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse 60% 35% at 10% 90%, rgba(184, 134, 45, 0.04) 0%, transparent 45%),
+    linear-gradient(to bottom, rgba(247, 245, 242, 0.35) 0%, rgba(247, 245, 242, 0.2) 50%, rgba(247, 245, 242, 0.35) 100%);
+}
+
+/* ── Ensure all section content sits above overlay pseudo-elements ── */
+.lux-section-led>*,
+.lux-section-tof>*,
+.lux-section-dashboard>*,
+.lux-section-cta>*,
+.lux-workspace>main {
+  position: relative;
+  z-index: 1;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PREMIUM VISUAL SYSTEM — Post-Login Refinements
+   Sophisticated component treatments beyond the card/table default
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Status Dot (replaces status pill) ── */
+.lux-status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  font-weight: 500;
+}
+
+.lux-status-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.lux-status-dot-green::before {
+  background-color: var(--lux-green);
+  box-shadow: 0 0 6px var(--lux-green);
+}
+
+.lux-status-dot-amber::before {
+  background-color: var(--lux-amber);
+  box-shadow: 0 0 6px var(--lux-amber);
+}
+
+.lux-status-dot-gold::before {
+  background-color: var(--lux-gold);
+  box-shadow: 0 0 6px var(--lux-gold);
+}
+
+.lux-status-dot-red::before {
+  background-color: var(--lux-red);
+  box-shadow: 0 0 6px var(--lux-red);
+}
+
+.lux-status-dot-blue::before {
+  background-color: var(--lux-blue);
+  box-shadow: 0 0 6px var(--lux-blue);
+}
+
+/* ── Data Value — large typographic metric ── */
+.lux-data-value {
+  font-size: 2.5rem;
+  font-weight: 275;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--lux-text-primary);
+}
+
+.lux-data-value-sm {
+  font-size: 1.75rem;
+  font-weight: 275;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--lux-text-primary);
+}
+
+.lux-data-value-lg {
+  font-size: 3.5rem;
+  font-weight: 275;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--lux-text-primary);
+}
+
+/* ── Data Label — refined label beneath values ── */
+.lux-data-label {
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-weight: 500;
+  color: var(--lux-text-muted);
+}
+
+/* ── Data Subtitle ── */
+.lux-data-subtitle {
+  font-size: 0.625rem;
+  color: var(--lux-text-faint);
+}
+
+/* ── Section Title (for panels) ── */
+.lux-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.28em;
+  font-weight: 500;
+  color: var(--lux-text-secondary);
+}
+
+.lux-section-title::before {
+  content: '';
+  width: 3px;
+  height: 1.25rem;
+  background-color: var(--lux-gold);
+  flex-shrink: 0;
+}
+
+/* ── Gold bar accent ── */
+.lux-accent-bar {
+  width: 40px;
+  height: 1px;
+  background: linear-gradient(to right, var(--lux-gold), transparent);
+}
+
+/* ── Eyebrow text ── */
+.lux-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.38em;
+  font-weight: 500;
+  color: var(--lux-gold);
+}
+
+/* ── Premium table base (no outer border box) ── */
+.lux-table-premium {
+  width: 100%;
+  background-color: var(--lux-bg);
+}
+
+.lux-table-premium thead {
+  border-bottom: 1px solid var(--lux-border);
+}
+
+.lux-table-premium th {
+  padding: 1rem 1.5rem;
+  text-align: left;
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.26em;
+  font-weight: 500;
+  color: var(--lux-text-muted);
+  background-color: var(--lux-surface);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--lux-border);
+}
+
+.lux-table-premium td {
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--lux-border-subtle);
+  color: var(--lux-text-secondary);
+  font-size: 0.8125rem;
+  background-color: var(--lux-bg-mid);
+}
+
+.lux-table-premium tbody tr {
+  transition: background-color 0.15s ease;
+  background-color: var(--lux-bg-mid);
+}
+
+.lux-table-premium tbody tr:hover {
+  background-color: color-mix(in srgb, var(--lux-gold) 5%, var(--lux-bg-mid));
+}
+
+/* ── Compact info row (key-value pairs) ── */
+.lux-info-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--lux-border-subtle);
+}
+
+.lux-info-row:last-child {
+  border-bottom: none;
+}
+
+.lux-info-row-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--lux-gold-border);
+  color: var(--lux-gold);
+  background-color: var(--lux-gold-bg);
+}
+
+.lux-info-row-label {
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-weight: 500;
+  color: var(--lux-text-faint);
+  margin-bottom: 0.125rem;
+}
+
+.lux-info-row-value {
+  font-size: 0.8125rem;
+  color: var(--lux-text-primary);
+}
+
+/* ── Circular stat badge ── */
+.lux-stat-circle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  border: 1px solid var(--lux-border);
+  background-color: var(--lux-bg-card);
+  text-align: center;
+}
+
+.lux-stat-circle-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 1rem;
+  border: 1px solid var(--lux-gold-border);
+  color: var(--lux-gold);
+  background-color: var(--lux-gold-bg);
+}
+
+.lux-stat-circle-value {
+  font-size: 2rem;
+  font-weight: 275;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--lux-text-primary);
+}
+
+.lux-stat-circle-label {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.25em;
+  font-weight: 500;
+  color: var(--lux-text-muted);
+  margin-top: 0.375rem;
+}
+
+/* ── Overlay + Modal base ── */
+.lux-modal-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 1000 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background-color: var(--lux-overlay);
+  backdrop-filter: blur(8px);
+}
+
+.lux-modal-content {
+  width: 100%;
+  max-width: 28rem;
+  padding: 2rem;
+  border: 1px solid var(--lux-border);
+  background-color: var(--lux-bg-mid);
+  box-shadow: var(--lux-shadow-lg);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+/* ── Filter bar (horizontal, integrated) ── */
+.lux-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--lux-border);
+  background-color: var(--lux-bg-card);
+}
+
+.lux-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.lux-filter-label {
+  font-size: 0.5625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-weight: 500;
+  color: var(--lux-text-faint);
+}
+
+/* ── Tool button (icon-only or with text) ── */
+.lux-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+  border: 1px solid var(--lux-gold-border);
+  background-color: var(--lux-gold-bg);
+  color: var(--lux-gold);
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.lux-tool-btn:hover {
+  background-color: var(--lux-gold);
+  color: var(--lux-bg);
+  border-color: var(--lux-gold);
+}
+
+.lux-tool-btn[disabled] {
+  opacity: 0.3;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ── Simple divider ── */
+.lux-divider {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(to right, var(--lux-gold-border), transparent 60%);
+  margin: 2rem 0;
+}

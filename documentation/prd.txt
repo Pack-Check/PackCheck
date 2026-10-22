@@ -1,0 +1,455 @@
+﻿PRODUCT REQUIREMENTS DOCUMENT
+PackCheck
+Operational Intelligence. Verified. Real-Time.
+A retrofit smart-cart system for improving hotel luggage-transport operations.
+Version 1.3  |  11 August 2026
+TABLE OF CONTENTS
+1. Product Overview
+2. Problem Statement
+3. Problem Being Solved
+4. Target Users and Stakeholders
+5. Product Objectives
+6. Product Scope
+7. Product Features
+8. User Experience and Design
+9. Functional Requirements
+10. Non-Functional Requirements
+11. Measurable Success Metrics
+12. Assumptions
+13. Risks and Mitigations
+14. Hardware Baseline
+15. Interfaces and System Architecture
+16. Data and State Model
+17. Proposed Firmware Logic
+18. Open Engineering Decisions
+19. MVP Definition of Done
+20. Product Success Definition
+21. Product Principle
+PackCheck — Product Requirements Document
+PRD v1.3 • 11 August 2026
+Format: strategic context in short paragraphs + specific requirements in structured points/tables
+1. Product Overview
+PackCheck is a smart-cart system designed to be retrofitted onto existing hotel luggage carts. The original cart is a passive physical asset with no dedicated electronic tracking or task-monitoring device. PackCheck adds sensing, local user interaction, task-state monitoring, wireless communication, and power management so that a hotel can obtain better visibility into cart operation and luggage-transport tasks. The system is centered on an ESP32-S3 and integrates a DWIN touchscreen, two ToF distance sensors, and an MPU6050 IMU.
+The product is primarily intended to reduce the time and operational effort associated with fulfilling luggage requests. When customer demand is high, staff may not know where carts are located or which available cart is closest to a requested location. PackCheck is intended to make cart operation more visible and structured, improve allocation and utilization, and provide evidence of task progress from pickup through unloading.
+Primary product: retrofit electronic device and software system fitted to an existing hotel luggage cart.
+Primary operational objective: reduce response and transportation time.
+Primary sensing functions: luggage presence and movement/orientation monitoring.
+Primary interaction: DWIN touchscreen mounted on the cart.
+Primary connectivity: Wi-Fi and MQTT.
+Primary controller: ESP32-S3-WROOM-1-N16R8.
+2. Problem Statement
+The main operational problem addressed by PackCheck is time inefficiency in hotel luggage transportation. When many customers request luggage assistance at the same time, staff may have limited visibility into where carts are located and which cart is nearest to a particular request. This can result in avoidable walking, waiting, coordination, and inefficient cart allocation. Even when cart mismanagement is uncommon, the lack of cart-level visibility means that the hotel has limited ability to systematically monitor and improve how its carts are used.
+The consequence is not only an internal operational cost. Delays in assigning and moving carts can affect how quickly luggage is transported and therefore influence the experience of both hotel staff and customers. PackCheck addresses this by turning an ordinary cart into a connected operational asset that can provide task and physical-status information.
+Staff may not know the current operational location/status of a cart.
+Staff may not know which available cart is closest to a new request.
+High request volume increases the effect of inefficient cart allocation.
+Unnecessary movement and waiting increase operational time and effort.
+Occasional cart mismanagement can further reduce efficiency.
+The hotel needs better evidence of how effectively luggage is transported between locations.
+3. Problem Being Solved
+PackCheck is intended to solve the gap between the physical availability of hotel luggage carts and the information required to manage those carts efficiently. The product provides cart-level sensing and task monitoring so that a cart can report meaningful operational states instead of remaining a passive object.
+Improve visibility of cart availability and operational status.
+Support better selection/allocation of carts for requests.
+Reduce time wasted locating or coordinating carts.
+Track whether luggage has been picked up and subsequently unloaded.
+Provide a consistent task-state representation to the local HMI and connected system.
+Generate operational information that can later be used to evaluate transportation efficiency.
+4. Target Users and Stakeholders
+The primary user is the hotel bellboy or luggage-service staff member who physically operates the cart. The system must therefore be simple during normal task execution, while still exposing diagnostics and configuration functions for technical or supervisory use. Hotel operations personnel are secondary stakeholders because the value of PackCheck depends on better cart allocation and reduced service time.
+Primary user: bellboy/luggage-service staff.
+Secondary user: hotel operations supervisor or manager.
+Technical users: installation, maintenance, electronics, and firmware personnel.
+Organizational stakeholder: hotel management responsible for service efficiency and operating cost.
+5. Product Objectives
+PackCheck's objectives are driven by operational efficiency rather than by the sensors themselves. The hardware and firmware are implementation mechanisms for improving the speed, visibility, and reliability of luggage-cart operations. Time reduction is the primary objective; better cart management and user experience are supporting objectives.
+Reduce the time required to respond to luggage requests.
+Reduce avoidable time spent locating or coordinating carts.
+Improve identification and allocation of the nearest or most appropriate cart.
+Improve cart utilization and operational visibility.
+Track the physical progress of a luggage-transport task.
+Improve the effectiveness of luggage transportation within the hotel.
+Improve staff and customer experience by reducing avoidable delays.
+Provide a hardware/software platform that can be expanded as operational requirements mature.
+6. Product Scope
+The MVP covers the retrofit device, its embedded firmware, the local HMI, physical sensing, task-state logic, wireless communication, and the supporting power architecture. It does not assume that the existing hotel cart already contains electronics; PackCheck supplies the electronic capability.
+6.1 In Scope
+Retrofit PackCheck device mounted on an existing luggage cart.
+ESP32-S3 firmware and task-state machine.
+DWIN touchscreen user interface.
+Two-ToF luggage/occupancy sensing.
+MPU6050 motion and pitch/roll monitoring.
+Task request acceptance and task-state display.
+Pickup and unloading detection.
+Wi-Fi and MQTT communication.
+Diagnostics and calibration.
+Battery-powered operation and power management.
+Custom charging dock interface.
+Custom PackCheck zero board.
+7. Product Features
+The following features define the functional product. Each feature is described from the user's or system's perspective first, followed by the specific behavior expected from the implementation.
+7.1 Task Request and Acceptance
+A task begins when a luggage request is presented to the bellboy. Before the bellboy accepts the request, the cart should remain in a low-activity state. Once the request is accepted through the DWIN interface, PackCheck activates the sensors required for task monitoring and begins the task state.
+Display incoming task/request information.
+Allow the bellboy to accept the request.
+Keep ToF sensors and active motion monitoring off before task acceptance, subject to system-health requirements.
+Activate ToF and MPU6050 monitoring after acceptance.
+Enter TASK_IN_PROGRESS after acceptance.
+7.2 Luggage Detection
+Luggage detection is the task-critical sensing function. The two ToF sensors are used together to establish a no-bag condition and then detect a meaningful change when luggage is placed on the cart. The system must not rely on one instantaneous measurement because ToF readings can vary with bag shape, placement, and sensor noise.
+Establish a reliable no-bag baseline.
+Use both ToF sensors as inputs to the luggage-presence decision.
+Detect the transition from no-bag to bag-present.
+Remember that luggage has previously been detected during the active task.
+Detect sustained return to the no-bag condition after luggage was previously detected.
+Use thresholding, hysteresis, filtering, and/or temporal persistence to prevent false transitions.
+7.3 Motion and Position Monitoring
+The MPU6050 provides movement and orientation information. Its purpose is to provide context about whether the cart is moving or stationary and whether the cart's orientation has changed from a calibrated reference. Motion is not the authoritative signal for task completion because a cart can legitimately stop while a task is still active, such as when the bellboy is in a lift.
+Measure acceleration/orientation through the MPU6050.
+Calculate pitch and roll.
+Determine moving versus stationary behavior using defined firmware thresholds.
+Use motion as contextual information for the task state.
+Never mark a task completed solely because motion becomes zero.
+Keep the task in progress when a bag is present even if motion is stationary.
+7.4 Task-State Logic
+PackCheck uses a state-based model so that sensor readings are interpreted in the context of the current task. This prevents an isolated condition, such as zero motion, from being interpreted as task completion.
+State
+Sensor/Context
+Meaning
+IDLE
+No active request; task sensors off
+Cart is not performing an active monitored task.
+REQUEST_RECEIVED
+Request displayed; task not accepted
+Bellboy must accept the request.
+TASK_IN_PROGRESS
+No bag; motion may be moving or stationary
+Task active; travelling/waiting for pickup.
+BAG_PICKED_UP
+Bag confirmed present
+Luggage has been collected.
+TRANSPORTING
+Bag present; motion may vary
+Luggage is being transported.
+STATIONARY_WITH_BAG
+Bag present; motion near zero
+Still in progress; may be in a lift or temporarily stopped.
+TASK_COMPLETED
+Bag was previously detected and is now confirmed absent
+Luggage has been unloaded; task may be closed.
+7.5 Task Completion
+Task completion is intentionally tied to luggage removal rather than to movement. The system must remember that a bag was picked up before it can interpret a later no-bag condition as unloading. This prevents an empty cart that never collected luggage from being incorrectly marked as completed.
+A bag must be confirmed before removal can complete the task.
+Stationary + bag present = TASK_IN_PROGRESS.
+Moving + bag present = TASK_IN_PROGRESS.
+Moving + no bag before pickup = TASK_IN_PROGRESS.
+Stationary + no bag before pickup = TASK_IN_PROGRESS.
+Previously detected bag + confirmed bag removal = TASK_COMPLETED.
+A single noisy no-bag sample must not complete the task.
+7.6 DWIN HMI
+The DWIN DMG48270C043_03WTR is the local user interface. It should provide enough information for the bellboy to operate the task without exposing unnecessary technical complexity. Diagnostic and calibration screens are available for service and setup.
+Home/status screen.
+Task request screen.
+Task description screen.
+Accept Request control.
+PackCheck/task progress screen.
+Configure screen.
+Diagnostics screen.
+Calibration screen.
+Return Home control.
+Display-side buzzer notification.
+7.7 Calibration
+Calibration establishes the cart's reference orientation so that later pitch and roll changes can be interpreted consistently. The reference values are stored in ESP32 NVS so calibration does not have to be repeated after every restart.
+Calculate reference pitch and roll during calibration.
+Store reference values in ESP32 NVS.
+Load stored values after restart.
+Provide a user-accessible calibration workflow.
+Allow diagnostic inspection of current orientation values.
+7.8 Diagnostics
+Diagnostics are intended for development, installation, and maintenance rather than normal task operation. They should make sensor behavior visible enough to identify incorrect mounting, sensor faults, or unsuitable thresholds.
+Display real-time ToF readings.
+Display relevant MPU6050 values.
+Display motion/stationary status.
+Display current task state.
+Expose calibration/reference information where appropriate.
+Provide enough information to troubleshoot sensor-state transitions.
+7.9 Wireless Communication
+PackCheck uses Wi-Fi and MQTT to communicate task/cart information to the wider system. The core task state must remain locally understandable by the ESP32 so that temporary network problems do not directly cause incorrect physical-state decisions.
+Wi-Fi connectivity through ESP32-S3.
+MQTT communication for task/system integration.
+Local task-state processing on the ESP32.
+Reconnect behavior and synchronization to be defined during backend integration.
+MQTT topics and payload schema to be finalized.
+7.10 Power Management
+PackCheck is intended to operate as a portable retrofit device. The power architecture therefore includes a protected 1S lithium battery, conversion circuitry, and controlled switching of selected loads. The final architecture must be validated against measured voltage and current requirements rather than assumed values.
+1S rechargeable lithium battery.
+1S 5 A BMS for battery protection.
+MT3608 boost converter as required by the final rail design.
+IRF9540N P-channel MOSFET high-side switching.
+BC547 transistor gate-driver stage.
+1 kΩ control/base resistors as required.
+10 kΩ pull-up/gate-bias resistors as required.
+Defined safe default power state during ESP32 boot/reset.
+7.11 Thermal and Mechanical Integration
+The electronics must fit within the mechanical constraints of the cart-mounted device. The IRF9540N may need to be positioned flat because of limited space. A copper spreader can distribute heat, but the MOSFET drain tab is electrically live and therefore must be electrically isolated from the copper.
+Use 10 mm display standoffs.
+Use copper heat spreader where required by thermal analysis.
+Use an electrically insulating, thermally conductive pad/sheet between MOSFET tab and copper.
+Verify mechanical clearance before final PCB/enclosure freeze.
+Verify MOSFET temperature under worst-case load.
+8. User Experience and Design
+The normal user experience should be short and task-focused. The bellboy should interact with the display primarily when accepting or reviewing a task; the sensing system should handle physical task-state tracking automatically. Technical information should remain inside diagnostics/configuration areas.
+8.1 Primary User Journey
+Bellboy receives a luggage request.
+The DWIN displays the request and relevant task information.
+Bellboy presses Accept Request.
+PackCheck activates ToF and motion monitoring.
+Bellboy travels toward the pickup location with no bag detected.
+Bellboy reaches the pickup location; motion may become stationary while the task remains in progress.
+Bag is placed on the cart; ToF sensing confirms bag presence.
+Bellboy transports the bag; motion may be moving or temporarily stationary.
+At the destination, the bag is unloaded.
+ToF sensing confirms the bag has been removed after prior bag detection.
+PackCheck marks the task completed and communicates the updated state.
+8.2 UX Principles
+The current task state should be immediately understandable.
+Normal task operation should require minimal touch interaction.
+Sensor complexity should be hidden from normal users.
+Task completion should be automatic when physical completion is confirmed.
+A stationary cart with a bag must never appear completed.
+Sensor uncertainty or faults should not silently create a false completion.
+9. Functional Requirements
+Functional requirements define what the PackCheck system must do. They are intentionally separated from the strategic narrative so they can be converted into firmware, HMI, electronics, and integration test cases.
+ID
+Requirement
+FR-01
+The system shall display a received task/request to the bellboy.
+FR-02
+The system shall allow the bellboy to accept the task.
+FR-03
+Task monitoring shall activate after task acceptance.
+FR-04
+The system shall determine luggage presence using the two ToF sensors.
+FR-05
+The system shall maintain a bag_was_detected state during an active task.
+FR-06
+The system shall not complete a task solely because motion becomes stationary.
+FR-07
+A stationary cart with a confirmed bag shall remain TASK_IN_PROGRESS.
+FR-08
+The system shall confirm bag removal before marking a task completed.
+FR-09
+The system shall expose sensor diagnostics.
+FR-10
+The system shall support MPU6050 pitch/roll calibration.
+FR-11
+Calibration reference values shall persist in ESP32 NVS.
+FR-12
+The system shall communicate with the DWIN through UART.
+FR-13
+The system shall communicate with the MPU6050 through I²C.
+FR-14
+The system shall support Wi-Fi and MQTT communication.
+FR-15
+The system shall use defined filtering/confirmation logic for bag-state transitions.
+10. Non-Functional Requirements
+Non-functional requirements define the quality and operating characteristics expected from PackCheck. These requirements are particularly important because the device will operate on a moving cart and must remain reliable despite sensor noise, temporary stops, power transitions, and network variability.
+Reliability: sensor noise must not cause repeated or false task-state transitions.
+Determinism: task-state transitions must follow explicit, testable rules.
+Safety: power outputs must have defined states during boot, reset, and GPIO initialization.
+Electrical safety: the IRF9540N tab must remain electrically isolated from the copper heat spreader.
+Usability: normal task execution must require minimal user interaction.
+Maintainability: thresholds, timing, and state-transition parameters should be configurable in firmware.
+Diagnostics: sensor and task-state information must be available for troubleshooting.
+Persistence: calibration data must survive restart and power cycling.
+Power efficiency: unnecessary sensors/loads should remain off when no active task requires them.
+Scalability: MQTT integration should support future hotel-level cart/task management.
+11. Measurable Success Metrics
+Success must be measured against the operational purpose of PackCheck, not merely whether the electronics function. The final deployment should demonstrate that the system reduces avoidable time and improves the visibility and reliability of cart operations. The sensor metrics below are engineering acceptance targets for the prototype and should be revised after real-world testing.
+Metric
+Target / Acceptance Criterion
+Why It Matters
+Request response time
+Demonstrate a measurable reduction against the hotel's baseline process.
+Primary business objective.
+Cart allocation/selection time
+Demonstrate reduced time to identify an appropriate/nearby available cart.
+Directly addresses cart visibility.
+Task completion correctness
+100% of accepted completions in controlled tests require prior bag detection followed by confirmed removal.
+Prevents false completion.
+False completion from stationary state
+0 in controlled lift/temporary-stop scenarios.
+Protects task-state reliability.
+Pickup detection
+≥95% in controlled prototype trials after calibration/tuning.
+Confirms luggage collection.
+Unload detection
+≥95% in controlled prototype trials after calibration/tuning.
+Confirms physical task completion.
+Calibration persistence
+Reference values available after reboot/power cycle.
+Maintains consistent motion reference.
+HMI operation
+Normal touch actions succeed without repeated input in controlled tests.
+Ensures practical usability.
+Power-state safety
+Defined safe state maintained through boot/reset testing.
+Prevents unintended load switching.
+12. Assumptions
+The requirements assume that the cart geometry, sensor mounting, and operating workflow are sufficiently consistent to allow reliable sensing. These assumptions must be validated through physical prototype testing before production decisions are frozen.
+The two ToF sensors can distinguish the relevant bag/no-bag conditions for the chosen cart geometry.
+The sensor mounting position remains fixed after calibration.
+The bellboy accepts the task before the monitored journey begins.
+A reliable no-bag baseline can be established.
+A bag remains detectable during normal transportation, including temporary stops.
+Temporary stationary conditions are normal and do not indicate completion.
+The hotel network is available when remote MQTT updates are required.
+The local ESP32 can maintain the core task state during temporary network loss.
+Final battery and charger specifications will be selected after measured power requirements are available.
+13. Risks and Mitigations
+The largest product risks are related to sensing reliability and the gap between physical behavior and a simple binary state. Bags vary in size and position, ToF readings can fluctuate, and real hotel operation contains stops that do not correspond to task completion. The design therefore uses multiple sensors, state memory, and temporal confirmation rather than relying on a single reading.
+Risk
+Potential Impact
+Mitigation
+ToF fluctuations
+False bag/removal transitions.
+Filtering, hysteresis, persistence, and threshold tuning.
+Different bag shapes
+Variable detection performance.
+Test multiple bag types and optimize sensor placement.
+Lift / temporary stop
+False task completion if motion is misused.
+Bag state is authoritative; motion never independently completes the task.
+Bag moves outside sensing field
+False removal detection.
+Two-sensor architecture, temporal confirmation, and mechanical validation.
+Battery/rail variation
+Unstable electronics.
+Measure loads and finalize converter/battery design from actual requirements.
+MOSFET heating
+Reliability or mechanical issues.
+Thermal spreader, insulated interface, and worst-case thermal testing.
+ESP32 boot GPIO behavior
+Unexpected power switching.
+Defined pull-up/bias and safe firmware initialization.
+MQTT/network loss
+Remote status temporarily unavailable.
+Keep core task logic local and synchronize when connection returns.
+14. Hardware Baseline
+The hardware baseline is the current project selection rather than a final production BOM. Components marked TBD require engineering validation before the PCB and mechanical design are frozen.
+Component
+Current Selection
+Status / Notes
+Main MCU
+ESP32-S3-WROOM-1-N16R8
+Selected
+HMI
+DWIN DMG48270C043_03WTR
+Selected
+IMU
+MPU6050
+Selected
+ToF sensors
+2 × ToF modules
+Exact modules TBD
+High-side MOSFET
+IRF9540N
+Selected concept
+MOSFET driver
+BC547
+Selected concept
+Control/base resistor
+1 kΩ
+As required
+Gate/bias resistor
+10 kΩ
+As required
+Boost converter
+MT3608
+Selected
+Battery protection
+1S 5 A BMS
+Selected
+Battery
+1S rechargeable lithium
+Capacity/part TBD
+Charging dock
+Custom
+Electrical implementation TBD
+Main PCB
+Custom PackCheck zero board
+Planned
+Display standoffs
+10 mm
+Selected
+Heat spreader
+Copper plate
+Planned
+Thermal interface
+Electrically insulating thermal pad/sheet
+Part TBD
+15. Interfaces and System Architecture
+PackCheck is organized around the ESP32-S3 as the local controller. The DWIN provides the user interface, the MPU6050 provides movement/orientation context, the two ToF sensors provide luggage-state information, and Wi-Fi/MQTT provides connectivity to the broader hotel system. Power management is separated into its own hardware subsystem so selected loads can be controlled without directly driving high-side MOSFET gates from ESP32 GPIO.
+DWIN ↔ ESP32-S3: UART / DGUS communication.
+ESP32-S3 ↔ MPU6050: I²C.
+ESP32-S3 ↔ ToF sensors: final interface depends on selected modules.
+ESP32-S3 ↔ network: Wi-Fi.
+ESP32-S3 ↔ hotel/task system: MQTT.
+Battery → protection → conversion/switching → system loads.
+ESP32 GPIO → BC547 driver stage → IRF9540N high-side switch.
+16. Data and State Model
+The firmware should keep sensor observations separate from derived task state. This prevents raw sensor values from directly controlling high-level business decisions. In particular, motion state should remain contextual while luggage state drives pickup and unloading decisions.
+task_active: whether a task is currently active.
+bag_present: current filtered luggage-presence state.
+bag_was_detected: whether luggage has been confirmed during the current task.
+motion_state: MOVING or STATIONARY based on MPU6050 processing.
+pitch_reference / roll_reference: calibrated orientation stored in NVS.
+current_task_state: high-level state presented to HMI/backend.
+sensor_health: status indicating whether required sensors are providing usable readings.
+17. Proposed Firmware Logic
+The firmware should implement explicit state transitions rather than a collection of independent if-statements. The most important protection is that task completion requires a known history: the system must have detected a bag first and then confirmed that the bag has been removed.
+When a request is accepted, set task_active = true and enable task sensors.
+If filtered ToF data confirms luggage, set bag_present = true and bag_was_detected = true.
+If bag_present is true, keep the task in progress regardless of whether motion is moving or stationary.
+If motion becomes zero while a bag is present, classify the cart as stationary-with-bag, not completed.
+If bag_was_detected is true and filtered ToF data confirms sustained no-bag, transition to TASK_COMPLETED.
+After completion, publish the state through the defined communication interface and return the device to the appropriate post-task state.
+If sensor health is insufficient to make a reliable decision, do not silently declare completion.
+18. Open Engineering Decisions
+Several engineering details remain intentionally open because they require physical testing or measurement. These should be resolved before production hardware is finalized.
+Exact ToF module selection.
+ToF sensor placement, orientation, and field-of-view validation.
+Numerical bag/no-bag thresholds.
+Filtering, hysteresis, and confirmation timing.
+Handling of partial or conflicting readings between the two ToF sensors.
+MPU6050 motion threshold and stationary timing.
+MQTT topic structure and payload schema.
+Battery capacity and exact battery part number.
+Final charging circuit and dock contact design.
+Measured system current consumption and final power-rail sizing.
+Final PCB schematic and layout.
+Mechanical enclosure and mounting design.
+Thermal validation of the IRF9540N stage.
+19. MVP Definition of Done
+The MVP is complete when the retrofit device can demonstrate the intended operational workflow on a physical cart and can reliably distinguish the key luggage/task states. The acceptance tests must include realistic temporary stops, particularly the lift scenario, because this is a known failure mode if motion is incorrectly used as a completion signal.
+PackCheck is physically mounted on a prototype hotel luggage cart.
+Request → Accept → Pickup → Transport → Unload → Completion works end to end.
+A cart with no bag does not complete a task simply because it becomes stationary.
+A cart carrying a bag remains in progress when stationary, including a simulated lift scenario.
+A bag must be detected before bag removal can complete the task.
+ToF values and task state are visible in diagnostics.
+MPU6050 motion, pitch, and roll values are available.
+Calibration persists through reboot.
+DWIN touch controls operate the intended workflow.
+Wi-Fi/MQTT communication works in the test environment.
+Power switching has a defined safe state during boot/reset.
+Battery and charging behavior are validated before production hardware is frozen.
+20. Product Success Definition
+PackCheck should ultimately be judged by whether it makes hotel luggage-cart operations faster and more manageable. A technically functioning sensor device is not sufficient if staff still spend the same amount of time finding, allocating, or coordinating carts. The product is successful when measurable operational time is reduced, cart visibility improves, task progress becomes more reliable, and luggage transportation is delivered with fewer avoidable delays.
+Primary success measure: reduction in request-to-service and/or cart-allocation time compared with the baseline process.
+Operational success: better visibility and utilization of available carts.
+Task success: reliable pickup and unloading state detection.
+User success: low interaction burden for bellboys during normal operation.
+System success: reliable local operation despite temporary stationary conditions and network interruptions.
+21. Product Principle
+PackCheck is fundamentally an operational-efficiency product implemented through a retrofit smart-cart device. The product exists to reduce time, improve cart visibility and utilization, and make luggage transportation within the hotel more effective. The sensors and embedded electronics support this goal; they are not the goal themselves.

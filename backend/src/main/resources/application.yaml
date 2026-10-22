@@ -1,0 +1,62 @@
+spring:
+  application:
+    name: packcheck
+
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: ${JPA_SHOW_SQL:false}
+    properties:
+      hibernate:
+        format_sql: ${JPA_FORMAT_SQL:false}
+
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID}
+            client-secret: ${GOOGLE_CLIENT_SECRET}
+            scope:
+              - openid
+              - profile
+              - email
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+
+app:
+  frontend:
+    url: ${FRONTEND_URL:http://localhost:3000}
+
+mqtt:
+  broker: ${MQTT_BROKER}
+  port: ${MQTT_PORT:8883}
+  username: ${MQTT_USERNAME}
+  password: ${MQTT_PASSWORD}
+  client-id: ${MQTT_CLIENT_ID:packcheck-backend}
+
+  topics:
+    status: packcheck/v1/cart/+/status
+    task: packcheck/v1/cart/+/task
+    floor: packcheck/v1/cart/+/floor
+    mode: packcheck/v1/cart/+/mode
+
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: ${JWT_EXPIRATION:86400000}
+
+firebase:
+  database-url: ${FIREBASE_DATABASE_URL}
+  credentials: ${FIREBASE_CREDENTIALS_PATH:}
+
+logging:
+  level:
+    org.springframework.security: ${SECURITY_LOG_LEVEL:INFO}
