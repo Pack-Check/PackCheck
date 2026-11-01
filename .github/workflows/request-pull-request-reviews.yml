@@ -30,6 +30,7 @@ jobs:
               "shrishskulkarni",
               "manas-sidnal",
               "Subramanya51",
+              "omkar-0902",
             ];
             const copilotReviewer = "copilot-pull-request-reviewer[bot]";
             const requested = new Set(
