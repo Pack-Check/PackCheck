@@ -30,6 +30,7 @@ jobs:
               "shrishskulkarni",
               "manas-sidnal",
               "Subramanya51",
+              "omkar-0902",
             ];
             const copilotReviewer = "copilot-pull-request-reviewer[bot]";
             const requested = new Set(
@@ -55,13 +56,26 @@ jobs:
             });
 
             if (reviewersToRequest.length > 0) {
-              await github.rest.pulls.requestReviewers({
-                owner,
-                repo,
-                pull_number,
-                reviewers: reviewersToRequest,
-              });
-              core.info(`Requested reviews from: ${reviewersToRequest.join(", ")}`);
+              for (const reviewer of reviewersToRequest) {
+                await github.rest.pulls.requestReviewers({
+                  owner,
+                  repo,
+                  pull_number,
+                  reviewers: [reviewer],
+                });
+                const activeRequests = await github.rest.pulls.listRequestedReviewers({
+                  owner,
+                  repo,
+                  pull_number,
+                });
+                const isRequested = activeRequests.data.users.some(
+                  (requestedReviewer) => requestedReviewer.login.toLowerCase() === reviewer.toLowerCase(),
+                );
+                if (!isRequested) {
+                  throw new Error(`GitHub did not retain the review request for ${reviewer}.`);
+                }
+                core.info(`Requested review from ${reviewer}.`);
+              }
             } else {
               core.info("No additional human review requests are needed.");
             }
