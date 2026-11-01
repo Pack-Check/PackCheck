@@ -1,10 +1,38 @@
 package com.hotel.packcheck;
 
+import com.google.firebase.FirebaseApp;
+import com.hotel.packcheck.mqtt.MqttService;
+import com.hotel.packcheck.service.FirebaseRealtimeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+		"DB_URL=jdbc:h2:mem:packcheck;DB_CLOSE_DELAY=-1",
+		"DB_USERNAME=sa",
+		"DB_PASSWORD=",
+		"spring.datasource.driver-class-name=org.h2.Driver",
+		"spring.jpa.hibernate.ddl-auto=create-drop",
+		"GOOGLE_CLIENT_ID=test-client-id",
+		"GOOGLE_CLIENT_SECRET=test-client-secret",
+		"FIREBASE_DATABASE_URL=https://test.firebaseio.com",
+		"FIREBASE_CREDENTIALS_PATH=test-service-account.json",
+		"MQTT_BROKER=localhost",
+		"MQTT_USERNAME=test",
+		"MQTT_PASSWORD=test",
+		"JWT_SECRET=PackCheckTestSecretKeyMustBeAtLeast32BytesLong",
+		"JWT_EXPIRATION=86400000"
+})
 class PackcheckApplicationTests {
+
+	@MockitoBean
+	FirebaseApp firebaseApp;
+
+	@MockitoBean
+	FirebaseRealtimeService firebaseRealtimeService;
+
+	@MockitoBean
+	MqttService mqttService;
 
 	@Test
 	void contextLoads() {

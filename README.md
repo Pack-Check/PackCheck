@@ -18,6 +18,10 @@ Pack Check/
 
 See [documentation/README.md](documentation/README.md) for the complete documentation index and reading guide.
 
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and
+[documentation/github-policies.md](documentation/github-policies.md) for the
+review and collaboration policies for this repository.
+
 ---
 
 ## Quick Start
@@ -182,8 +186,10 @@ Hold **GPIO 17** (WIFI_SETUP_BUTTON) during boot to launch the `PackCheck-Setup`
 
 ```powershell
 cd frontend
+npm run lint
 npm run test        # watch mode
 npm run test:ci     # single run (CI)
+npm run build
 ```
 
 **Backend:**
@@ -192,6 +198,12 @@ npm run test:ci     # single run (CI)
 cd backend
 ./mvnw test
 ```
+
+The GitHub Actions CI workflow runs these checks and compiles the ESP32-S3
+firmware on pushes to `main`. On pull requests, it waits until all designated
+reviewers other than the PR author have approved the latest commit before
+running CI. Firmware is compile-checked because the repository does not
+currently include hardware-independent firmware unit tests.
 
 ---
 
