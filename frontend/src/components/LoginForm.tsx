@@ -85,7 +85,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           const errorData = await response.json().catch(() => null);
           verificationError = errorData?.message || "Invalid admin credentials.";
         }
-      } catch (err) {
+      } catch {
         // Only allow local admin if credentials exist in mockDb and strictly match
         const storedAdmin = getAdminCredentials();
         if (storedAdmin && storedAdmin.email.toLowerCase() === emailOrId.trim().toLowerCase()) {
@@ -127,7 +127,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           const errorData = await response.json().catch(() => null);
           verificationError = errorData?.message || "Invalid Bellboy Head credentials.";
         }
-      } catch (err) {
+      } catch {
         // Only allow local manager if account exists in mockDb and strictly matches
         const managersList = getManagers();
         const matchedManager = managersList.find(m => m.id.toLowerCase() === emailOrId.trim().toLowerCase());
