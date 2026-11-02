@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
-import { ref, onValue, off, update } from "firebase/database";
+import { ref, onValue, off, update, type DataSnapshot } from "firebase/database";
 import { rtdb } from "@/lib/firebase";
 import {
   Cart,
@@ -82,6 +82,16 @@ const DEFAULT_CONFIG: HotelConfig = {
   floorsCount: 0, cartsCount: 0, setupCompleted: false, isConfigured: false,
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isBackendCart(value: unknown): value is { cartId: string; mode?: string } {
+  return isRecord(value)
+    && typeof value.cartId === "string"
+    && (value.mode === undefined || typeof value.mode === "string");
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -156,7 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribes: Array<() => void> = [];
     let initialLoadsCount = 0;
 
-    const handleSnapshot = (snapshot: any) => {
+    const handleSnapshot = (snapshot: DataSnapshot) => {
       const data = snapshot.val();
       if (data && typeof data === "object") {
         const prev = getRequests();
@@ -248,7 +258,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Firebase integration for carts — direct Realtime Database cartStatus connection
   useEffect(() => {
-    let unsubscribes: Array<() => void> = [];
+    const unsubscribes: Array<() => void> = [];
 
     // 1. Direct Realtime Database subscription to /cartStatus
     const allCartsRef = ref(rtdb, "cartStatus");
@@ -256,13 +266,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       allCartsRef,
       (snapshot) => {
         const data = snapshot.val();
-        if (data && typeof data === "object") {
+        if (isRecord(data)) {
           // 1. Complete pending requests for idle carts cleanly outside setCartsState
           const idleCartNorms = new Set<string>();
-          Object.entries(data).forEach(([cartKey, rawVal]: [string, any]) => {
-            if (!rawVal || typeof rawVal !== "object") return;
+          Object.entries(data).forEach(([cartKey, rawVal]) => {
+            if (!isRecord(rawVal)) return;
             if (rawVal.taskStatus === "IDLE") {
-              const cartId = rawVal.cartId || cartKey;
+              const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
               idleCartNorms.add(cartId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase());
             }
           });
@@ -290,17 +300,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setCartsState((prev) => {
             const updated = [...prev];
 
-            Object.entries(data).forEach(([cartKey, rawVal]: [string, any]) => {
-              if (!rawVal || typeof rawVal !== "object") return;
-              const cartId = rawVal.cartId || cartKey;
+            Object.entries(data).forEach(([cartKey, rawVal]) => {
+              if (!isRecord(rawVal)) return;
+              const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
               const normKey = cartId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 
-              const occStr = String(rawVal.occupancy || "").trim().toUpperCase();
+              const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
+              const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
               const isAvailable = occStr === "EMPTY" || occStr === "AVAILABLE";
               const taskStr =
-                rawVal.taskStatus === "IDLE"
+                taskStatus === "IDLE"
                   ? "Ready for dispatch"
-                  : (rawVal.taskStatus || "Ready for dispatch");
+                  : (taskStatus || "Ready for dispatch");
               const motionStr = rawVal.motion
                 ? String(rawVal.motion).trim().toUpperCase()
                 : "STATIONARY";
@@ -310,7 +321,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 typeof rawVal.floor === "number" ? rawVal.floor : 1;
               const isMaint =
                 rawVal.mode === "MAINTENANCE" ||
-                String(rawVal.status || "").toLowerCase() === "maintenance";
+                String(rawVal.status ?? "").toLowerCase() === "maintenance";
 
               const idx = updated.findIndex((c) => {
                 const cNorm = c.id.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
@@ -321,8 +332,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 typeof rawVal.requestedFloor === "number"
                   ? rawVal.requestedFloor
                   : (typeof rawVal.reqFloor === "number" ? rawVal.reqFloor : undefined);
-              const reqRoomVal = rawVal.requestedRoom || rawVal.reqRoom || undefined;
-              const isCartIdle = rawVal.taskStatus === "IDLE";
+              const reqRoomVal =
+                typeof rawVal.requestedRoom === "string" && rawVal.requestedRoom
+                  ? rawVal.requestedRoom
+                  : (typeof rawVal.reqRoom === "string" && rawVal.reqRoom ? rawVal.reqRoom : undefined);
+              const isCartIdle = taskStatus === "IDLE";
 
               if (idx >= 0) {
                 updated[idx] = {
@@ -370,11 +384,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { Authorization: `Bearer ${token}` }
       })
         .then((res) => (res.ok ? res.json() : null))
-        .then((apiCarts) => {
+        .then((apiCarts: unknown) => {
           if (Array.isArray(apiCarts) && apiCarts.length > 0) {
             setCartsState((prev) => {
               const updated = [...prev];
-              apiCarts.forEach((apiCart: any) => {
+              apiCarts.filter(isBackendCart).forEach((apiCart) => {
                 const idx = updated.findIndex((c) => c.id === apiCart.cartId);
                 if (idx >= 0) {
                   if (apiCart.mode === "MAINTENANCE") {
