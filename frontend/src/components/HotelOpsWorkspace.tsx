@@ -493,7 +493,6 @@ function FleetOperationsPage({
   const [confirmDeleteCartId, setConfirmDeleteCartId] = useState<string | null>(null);
   const [isDeletingCart, setIsDeletingCart] = useState(false);
   const [isChangingModeCartId, setIsChangingModeCartId] = useState<string | null>(null);
-  const [sentRequests, setSentRequests] = useState<Map<string, string>>(new Map());
   const [requestCart, setRequestCart] = useState<Cart | null>(null);
   const [requestFloor, setRequestFloor] = useState("");
   const [requestRoom, setRequestRoom] = useState("");
@@ -629,7 +628,6 @@ function FleetOperationsPage({
       });
 
       if (response.ok) {
-        setSentRequests(prev => new Map(prev).set(requestCart.id, requestCart.currentTask));
         createRequest(requestCart, Number(requestFloor), requestRoom.trim());
         if (clearRoomRequestInFirebase) {
           void clearRoomRequestInFirebase(Number(requestFloor), requestRoom.trim());
@@ -857,8 +855,7 @@ function FleetOperationsPage({
                       const stageBtnLabel = activeRequest ? getNextStageButtonLabel(activeRequest.actionState) : null;
                       void stageBtnLabel;
                       const isIdle = taskStatus === "IDLE";
-                      const hasLocalSentRequest = sentRequests.get(cart.id) === cart.currentTask;
-                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent" || hasLocalSentRequest);
+                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
                       if (!isIdle && taskStatus === "WAITING") {
                         requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>Waiting</span>;
