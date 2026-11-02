@@ -176,7 +176,7 @@ jobs:
 
   all-checks:
     name: All CI checks
-    if: ${{ always() && needs.approval-gate.outputs.approved == 'true' }}
+    if: ${{ always() }}
     needs:
       - approval-gate
       - frontend
@@ -184,13 +184,14 @@ jobs:
       - firmware
     runs-on: ubuntu-latest
     steps:
-      - name: Verify every CI job succeeded
-        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' }}
+      - name: Verify approval and every CI job succeeded
+        if: ${{ needs.approval-gate.outputs.approved != 'true' || needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' }}
         run: |
-          echo "At least one CI job did not succeed."
+          echo "Approval is missing or at least one CI job did not succeed."
+          echo "Approval gate: ${{ needs.approval-gate.result }} (approved=${{ needs.approval-gate.outputs.approved }})"
           echo "Frontend: ${{ needs.frontend.result }}"
           echo "Backend: ${{ needs.backend.result }}"
           echo "Firmware: ${{ needs.firmware.result }}"
           exit 1
       - name: Report all checks passed
-        run: echo "Frontend, backend, and firmware checks all passed."
+        run: echo "Approval and all CI checks passed."
