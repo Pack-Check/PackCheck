@@ -119,28 +119,39 @@ void MQTTManager::publishStatus(
     doc["motion"]     = (motion == CART_MOVING) ? "MOVING" : "STATIONARY";
     doc["battery"]    = battery;
 
-    // Scan nearby Wi-Fi networks (80 ms/channel – faster than the default 300 ms)
-    int networkCount = WiFi.scanNetworks(false, false, false, 80);
+    // Non-blocking Wi-Fi scan: kick off an async scan and only collect
+    // results that are already available, so the main loop is not stalled.
+    int networkCount = WiFi.scanComplete();
 
     JsonArray bssids = doc["bssids"].to<JsonArray>();
 
     String targetSSID = WiFi.SSID();
 
-    if (networkCount > 0)
+    if (networkCount >= 0)
     {
-        for (int i = 0; i < networkCount; i++)
+        if (networkCount > 0)
         {
-            // Only include APs belonging to the configured Wi-Fi network
-            if (WiFi.SSID(i) != targetSSID)
-                continue;
+            for (int i = 0; i < networkCount; i++)
+            {
+                // Only include APs belonging to the configured Wi-Fi network
+                if (WiFi.SSID(i) != targetSSID)
+                    continue;
 
-            JsonObject ap = bssids.add<JsonObject>();
-            ap["mac"]  = WiFi.BSSIDstr(i);
-            ap["rssi"] = WiFi.RSSI(i);
+                JsonObject ap = bssids.add<JsonObject>();
+                ap["mac"]  = WiFi.BSSIDstr(i);
+                ap["rssi"] = WiFi.RSSI(i);
+            }
         }
-    }
 
-    WiFi.scanDelete();
+        WiFi.scanDelete();
+        // Start next async scan (80 ms/channel) for future publishes
+        WiFi.scanNetworks(true, false, false, 80);
+    }
+    else if (networkCount == WIFI_SCAN_FAILED)
+    {
+        // No scan in flight yet – start one
+        WiFi.scanNetworks(true, false, false, 80);
+    }
 
     char payload[2048];
     serializeJson(doc, payload);
