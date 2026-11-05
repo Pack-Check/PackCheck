@@ -11,6 +11,11 @@
 #include "BSSIDHasher.h"
 #include "NetworkManager.h"
 
+namespace
+{
+const unsigned long WIFI_SCAN_RETRY_INTERVAL_MS = 5000;
+}
+
 MQTTManager* MQTTManager::instance = nullptr;
 
 MQTTManager mqtt;
@@ -30,6 +35,8 @@ void MQTTManager::begin()
 
 void MQTTManager::loop()
 {
+    updateWifiScanState(getTaskStatus());
+
     if (WiFi.status() != WL_CONNECTED)
     {
         return;
@@ -47,6 +54,67 @@ void MQTTManager::loop()
 bool MQTTManager::isConnected()
 {
     return mqttClient.connected();
+}
+
+void MQTTManager::updateWifiScanState(TaskStatus task)
+{
+    // Never start or process a scan while a task is active.
+    if (task != TASK_IDLE || WiFi.status() != WL_CONNECTED)
+    {
+        return;
+    }
+
+    if (wifiScanInFlight)
+    {
+        int scanResult = WiFi.scanComplete();
+
+        if (scanResult == WIFI_SCAN_RUNNING)
+        {
+            return;
+        }
+
+        wifiScanInFlight = false;
+
+        if (scanResult >= 0)
+        {
+            std::vector<WifiApInfo> updatedBssids;
+            const String targetSSID = WiFi.SSID();
+
+            for (int i = 0; i < scanResult; i++)
+            {
+                if (WiFi.SSID(i) != targetSSID)
+                {
+                    continue;
+                }
+
+                WifiApInfo ap;
+                ap.mac = WiFi.BSSIDstr(i);
+                ap.rssi = WiFi.RSSI(i);
+                updatedBssids.push_back(ap);
+            }
+
+            // Replace the cache only after a completed scan. On scan failure,
+            // retain the last known list.
+            cachedBssids.swap(updatedBssids);
+            WiFi.scanDelete();
+        }
+        else if (scanResult == WIFI_SCAN_FAILED)
+        {
+            // Failed scans must not erase the last known results.
+            WiFi.scanDelete();
+        }
+
+        return;
+    }
+
+    if (millis() - lastWifiScanAttempt < WIFI_SCAN_RETRY_INTERVAL_MS)
+    {
+        return;
+    }
+
+    lastWifiScanAttempt = millis();
+    int scanStatus = WiFi.scanNetworks(true, false, false, 80);
+    wifiScanInFlight = (scanStatus == WIFI_SCAN_RUNNING);
 }
 
 void MQTTManager::reconnect()
@@ -119,38 +187,13 @@ void MQTTManager::publishStatus(
     doc["motion"]     = (motion == CART_MOVING) ? "MOVING" : "STATIONARY";
     doc["battery"]    = battery;
 
-    // Non-blocking Wi-Fi scan: kick off an async scan and only collect
-    // results that are already available, so the main loop is not stalled.
-    int networkCount = WiFi.scanComplete();
-
     JsonArray bssids = doc["bssids"].to<JsonArray>();
 
-    String targetSSID = WiFi.SSID();
-
-    if (networkCount >= 0)
+    for (const WifiApInfo& ap : cachedBssids)
     {
-        if (networkCount > 0)
-        {
-            for (int i = 0; i < networkCount; i++)
-            {
-                // Only include APs belonging to the configured Wi-Fi network
-                if (WiFi.SSID(i) != targetSSID)
-                    continue;
-
-                JsonObject ap = bssids.add<JsonObject>();
-                ap["mac"]  = WiFi.BSSIDstr(i);
-                ap["rssi"] = WiFi.RSSI(i);
-            }
-        }
-
-        WiFi.scanDelete();
-        // Start next async scan (80 ms/channel) for future publishes
-        WiFi.scanNetworks(true, false, false, 80);
-    }
-    else if (networkCount == WIFI_SCAN_FAILED)
-    {
-        // No scan in flight yet – start one
-        WiFi.scanNetworks(true, false, false, 80);
+        JsonObject item = bssids.add<JsonObject>();
+        item["mac"] = ap.mac;
+        item["rssi"] = ap.rssi;
     }
 
     char payload[2048];
@@ -230,7 +273,6 @@ void MQTTManager::handleMessage(
             setCartMode(MODE_MAINTENANCE);
 
         Serial.println("========== MODE UPDATE ==========");
-        Serial.print("Current Mode : ");
         Serial.println(getCartMode() == MODE_ACTIVE ? "ACTIVE" : "MAINTENANCE");
     }
 }

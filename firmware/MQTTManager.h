@@ -4,10 +4,17 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
+#include <vector>
 
 #include "Motion.h"
 #include "Occupancy.h"
 #include "TaskManager.h"
+
+struct WifiApInfo
+{
+    String mac;
+    int rssi;
+};
 
 class MQTTManager
 {
@@ -30,6 +37,11 @@ private:
     WiFiClientSecure wifiClient;
     PubSubClient mqttClient;
 
+    std::vector<WifiApInfo> cachedBssids;
+    bool wifiScanInFlight = false;
+    unsigned long lastWifiScanAttempt = 0;
+
+    void updateWifiScanState(TaskStatus task);
     void reconnect();
     void handleMessage(char* topic, byte* payload, unsigned int length);
 
