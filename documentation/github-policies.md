@@ -62,12 +62,12 @@ least one designated reviewer other than the PR author has approved the latest
 commit. Do not merge early.
 
 The review-request workflow runs when a PR is opened, independently of CI. The
-CI workflow checks that at least one designated reviewer other than the PR
-author has approved the latest commit before starting its frontend, backend,
-and firmware jobs. It rechecks on approval changes and new commits; a new
-commit therefore requires a fresh approval before CI starts for that revision.
-The CI jobs do not run while approval is pending. Pushes to `main` and manual
-CI runs do not require a PR approval gate.
+frontend, backend, and firmware jobs run without waiting for approval. The
+`All CI checks` job verifies that at least one designated reviewer other than
+the PR author has approved the latest commit, and fails while approval is
+pending or any CI job has failed. Approval changes and new commits trigger a
+fresh check; pushes to `main` and manual CI runs do not require a PR approval
+gate.
 
 The `All CI checks` job completes only after all three CI jobs have succeeded.
 **Do not merge unless `All CI checks` has succeeded. CI success is mandatory
