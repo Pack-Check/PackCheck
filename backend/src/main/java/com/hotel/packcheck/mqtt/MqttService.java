@@ -1,4 +1,4 @@
-﻿package com.hotel.packcheck.mqtt;
+package com.hotel.packcheck.mqtt;
 
 import com.hotel.packcheck.config.MqttConfig;
 import com.hotel.packcheck.dto.CartStatusMessage;
@@ -18,8 +18,8 @@ import org.eclipse.paho.mqttv5.common.MqttException;
 import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.eclipse.paho.mqttv5.common.packet.MqttProperties;
 import org.springframework.stereotype.Service;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hotel.packcheck.enums.TaskType;
+import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;

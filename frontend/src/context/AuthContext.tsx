@@ -305,9 +305,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
               const normKey = cartId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 
-              const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
               const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
               const isAvailable = occStr === "EMPTY" || occStr === "AVAILABLE";
+              const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
               const taskStr =
                 taskStatus === "IDLE"
                   ? "Ready for dispatch"
