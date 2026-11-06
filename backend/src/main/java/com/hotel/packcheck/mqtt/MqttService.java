@@ -1,4 +1,4 @@
-﻿package com.hotel.packcheck.mqtt;
+package com.hotel.packcheck.mqtt;
 
 import com.hotel.packcheck.config.MqttConfig;
 import com.hotel.packcheck.dto.CartStatusMessage;
