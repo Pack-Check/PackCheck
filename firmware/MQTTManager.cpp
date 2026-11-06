@@ -58,8 +58,19 @@ bool MQTTManager::isConnected()
 
 void MQTTManager::updateWifiScanState(TaskStatus task)
 {
-    // Never start or process a scan while a task is active.
-    if (task != TASK_IDLE || WiFi.status() != WL_CONNECTED)
+    if (task != TASK_IDLE)
+    {
+        if (wifiScanInFlight)
+        {
+            WiFi.scanDelete();
+            wifiScanInFlight = false;
+            lastWifiScanAttempt = 0;
+        }
+
+        return;
+    }
+
+    if (WiFi.status() != WL_CONNECTED)
     {
         return;
     }
@@ -93,14 +104,11 @@ void MQTTManager::updateWifiScanState(TaskStatus task)
                 updatedBssids.push_back(ap);
             }
 
-            // Replace the cache only after a completed scan. On scan failure,
-            // retain the last known list.
             cachedBssids.swap(updatedBssids);
             WiFi.scanDelete();
         }
         else if (scanResult == WIFI_SCAN_FAILED)
         {
-            // Failed scans must not erase the last known results.
             WiFi.scanDelete();
         }
 
