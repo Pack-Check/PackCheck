@@ -21,12 +21,11 @@ Apply these rules to the `main` branch:
   `main`.
 - Only designated code owners should be granted repository access and
   participate in its pull requests.
-- Every designated reviewer other than the PR author must approve before
-  merging. If one of the three designated reviewers opens the PR, the other
-  two must approve; otherwise all three must approve.
-- If a PR is merged without all required approvals, add the `bypassowners` tag
-  (GitHub PR label) and document the reason for bypassing the missing owners
-  in the PR before merging.
+- At least one designated reviewer other than the PR author must approve the
+  latest commit before merging.
+- If a PR is merged without the required approval, add the `bypassowners` tag
+  (GitHub PR label) and document the reason for bypassing approval in the PR
+  before merging.
 - Get human approval before merging. A comment or "Changes requested" review
   is not an approval.
 - Re-review after substantial changes and resolve review conversations before
@@ -57,14 +56,14 @@ Findings are advisory and should be confirmed by the code owners.
 
 ## Merge protection and CI
 
-The review-request workflow only requests reviews; it does not verify that all
-required approvals have arrived or block a merge. Before merging, confirm that
-every designated reviewer other than the PR author has approved. Do not merge
-early.
+The review-request workflow only requests reviews; it does not verify that the
+required approval has arrived or block a merge. Before merging, confirm that at
+least one designated reviewer other than the PR author has approved the latest
+commit. Do not merge early.
 
 The review-request workflow runs when a PR is opened, independently of CI. The
 frontend, backend, and firmware jobs run without waiting for approval. The
-`All CI checks` job also verifies that every designated reviewer other than
+`All CI checks` job verifies that at least one designated reviewer other than
 the PR author has approved the latest commit, and fails while approval is
 pending or any CI job has failed. Approval changes and new commits trigger a
 fresh check; pushes to `main` and manual CI runs do not require a PR approval
