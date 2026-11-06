@@ -606,6 +606,8 @@ function FleetOperationsPage({
   };
 
   useEffect(() => {
+    // Keep the temporary sent indicator until the cart reports request progression.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSentRequests(prev => {
       const updated = new Set(prev);
       let changed = false;
@@ -2274,7 +2276,6 @@ export default function HotelOpsWorkspace() {
     updateRequestStatus,
     assignCartToRequest,
     clearRoomRequestInFirebase,
-    latestFirebaseNotification
   } = useAuth();
   const [tab, setTab] = useState<WorkspaceTab>("overview");
 
@@ -2289,30 +2290,10 @@ export default function HotelOpsWorkspace() {
   const prevRequestsMapRef = useRef<Map<string, OperationalRequest>>(new Map());
   const isInitialRequestsRef = useRef(true);
 
-  // Trigger popup when latestFirebaseNotification changes from AuthContext
-  useEffect(() => {
-    if (latestFirebaseNotification) {
-      const isReal =
-        latestFirebaseNotification.status === "Pending" &&
-        latestFirebaseNotification.title &&
-        latestFirebaseNotification.title !== "No Active Request" &&
-        latestFirebaseNotification.requestType !== "No Active Request" &&
-        !latestFirebaseNotification.title.toLowerCase().includes("no active");
-      if (!isReal) return;
-
-      playReceptionChime();
-      setActiveNotificationPopup(latestFirebaseNotification);
-      toast.info("🛎️ PackCheck Guest Order Received", {
-        description: `${latestFirebaseNotification.reqRoom ? (latestFirebaseNotification.reqRoom.toLowerCase().startsWith("room") ? latestFirebaseNotification.reqRoom : `Room ${latestFirebaseNotification.reqRoom}`) : `Room ${latestFirebaseNotification.floor}01`} (Floor ${latestFirebaseNotification.reqFloor ?? latestFirebaseNotification.floor ?? 1}): ${latestFirebaseNotification.title || "Guest Request"}`,
-        className: "lux-toast-info"
-      });
-    }
-  }, [latestFirebaseNotification]);
-
   // Listen to window custom event for real-time Firebase writes
   useEffect(() => {
-    const handleFirebaseNotif = (e: any) => {
-      const req = e.detail;
+    const handleFirebaseNotif = (event: Event) => {
+      const req = (event as CustomEvent<OperationalRequest>).detail;
       if (req) {
         const isReal =
           req.status === "Pending" &&
