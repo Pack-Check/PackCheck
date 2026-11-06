@@ -56,9 +56,8 @@ describe("Standardized Operational Request Lifecycle", () => {
     expect(ctx).toMatch(/!hasPending && cart\.occupancy === ["']OCCUPIED["']/);
   });
 
-  it("HotelOpsWorkspace.tsx calculates isAvailable using activeRequest presence and occupancy", () => {
+  it("HotelOpsWorkspace.tsx derives sent status from the live cart and request state", () => {
     const workspace = read(src("components", "HotelOpsWorkspace.tsx"));
-    expect(workspace).toMatch(/isAvailable = \(cart\.occupancy === ["']AVAILABLE["'] \|\| !activeRequest\) && cart\.status === ["']Active["']/);
-    expect(workspace).toMatch(/getNextStageButtonLabel\(activeRequest\.actionState\)/);
+    expect(workspace).toMatch(/const isSent = !isIdle && \(taskStatus === ["']SENT["'] \|\| activeRequest\?\.actionState === ["']Sent["'] \|\| cart\.currentTask === ["']Sent["']\)/);
   });
 });

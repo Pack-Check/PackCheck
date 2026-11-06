@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { motion } from "framer-motion";
 import Lenis from "lenis";
 import { useAuth } from "@/context/AuthContext";
@@ -12,8 +12,7 @@ import Link from "next/link";
 
 /* ─── Main ───────────────────────────────────────────────────── */
 export default function Home() {
-  const { isAuthenticated, setIsAuthOpen } = useAuth();
-  const [activeSection, setActiveSection] = useState<string>("hero");
+  const { isAuthenticated } = useAuth();
 
   // ALL hooks must run unconditionally before any early return.
   // Guard the Lenis side-effect with isAuthenticated so we don't
@@ -36,31 +35,10 @@ export default function Home() {
     }
     rafId = requestAnimationFrame(raf);
 
-    // Track active section on scroll
-    const sections = ["hero", "tof", "teaser", "cta"];
-    const handleScroll = () => {
-      const scrollPos = window.scrollY + window.innerHeight * 0.45;
-      for (const section of sections) {
-        const el = document.getElementById(section);
-        if (el) {
-          const top = el.offsetTop;
-          const height = el.offsetHeight;
-          if (scrollPos >= top && scrollPos < top + height) {
-            setActiveSection(section);
-            break;
-          }
-        }
-      }
-    };
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll();
-
     return () => {
       window.lenis = null;
       lenis.destroy();
       cancelAnimationFrame(rafId);
-      window.removeEventListener("scroll", handleScroll);
     };
   }, [isAuthenticated]);
 

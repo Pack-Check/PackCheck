@@ -5,10 +5,8 @@ import PackCheckBrand from "@/components/layout/PackCheckBrand";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
-  ArrowDown,
   ArrowUp,
   Building2,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -34,13 +32,11 @@ import {
   X,
   AlertTriangle,
   Check,
-  Gauge,
   RefreshCw,
   SortAsc,
   SortDesc,
   Truck,
-  Bell,
-  Sparkles
+  Bell
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
@@ -58,7 +54,7 @@ const ProductScene = dynamic(() => import("@/components/ProductScene"), {
   )
 });
 
-import { Cart, Floor, HotelConfig, Manager, OperationalRequest, getNextStageButtonLabel } from "@/lib/mockDb";
+import { Cart, Floor, HotelConfig, Manager, OperationalRequest } from "@/lib/mockDb";
 
 type WorkspaceTab = "overview" | "fleet" | "requests" | "managers" | "configuration";
 
@@ -75,11 +71,6 @@ const MANAGER_TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "fleet", label: "Fleet Operations" },
   { id: "requests", label: "Request Activity" }
 ];
-
-function numberFromId(id: string) {
-  const parsed = Number(id.replace(/\D/g, ""));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-}
 
 function batteryForCart(cart: Cart) {
   return cart.battery ?? 100;
@@ -435,7 +426,7 @@ function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig:
           { label: "Active Carts", value: activeCarts, icon: Activity, color: "var(--lux-gold)", subtitle: "Operational status" },
           { label: "Reserved Carts", value: reservedCarts, icon: Clock, color: "var(--lux-amber)", subtitle: "Awaiting assignment" },
           { label: "Maintenance", value: maintenanceCarts, icon: Wrench, color: "var(--lux-red)", subtitle: "Service required" }
-        ].map((stat, idx) => {
+        ].map((stat) => {
           const Icon = stat.icon;
           return (
             <div
@@ -471,7 +462,6 @@ function FleetOperationsPage({
   removeCart,
   updateCartStatus,
   createRequest,
-  advanceRequestForCart,
   requests,
   clearRoomRequestInFirebase
 }: {
@@ -482,7 +472,6 @@ function FleetOperationsPage({
   removeCart: (id: string) => void;
   updateCartStatus: (id: string, status: Cart["status"]) => void;
   createRequest: (cart: Cart, reqFloor: number, reqRoom: string) => void;
-  advanceRequestForCart: (cartId: string) => void;
   requests: OperationalRequest[];
   clearRoomRequestInFirebase?: (floorNum: number | null, roomStr: string | null | undefined) => Promise<void>;
 }) {
@@ -538,7 +527,7 @@ function FleetOperationsPage({
         const errData = await response.json().catch(() => null);
         toast.error("Add Cart Failed", { description: errData?.message || "Cart is already registered with this hotel or invalid request." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsAddingCart(false);
@@ -567,7 +556,7 @@ function FleetOperationsPage({
         const errData = await response.json().catch(() => null);
         toast.error("Delete Failed", { description: errData?.message || "Cart not found for this hotel." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsDeletingCart(false);
@@ -596,7 +585,7 @@ function FleetOperationsPage({
         const errData = await response.json().catch(() => null);
         toast.error("Update Failed", { description: errData?.message || "Could not update cart mode." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsChangingModeCartId(null);
@@ -641,7 +630,7 @@ function FleetOperationsPage({
         const errText = await response.text().catch(() => null);
         toast.error("Request Failed", { description: errText || "Could not send the request." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsSubmittingRequest(false);
@@ -790,8 +779,6 @@ function FleetOperationsPage({
             paginatedCarts.map((cart, idx) => {
               const battery = batteryForCart(cart);
               const activeRequest = getRequestForCart(cart.id);
-              const isAvailable = (cart.occupancy === "AVAILABLE" || !activeRequest) && cart.status === "Active";
-
               return (
                 <motion.tr
                   key={cart.id}
@@ -852,8 +839,6 @@ function FleetOperationsPage({
                       const taskStatus = cart.currentTask === "Ready for dispatch" || cart.currentTask?.toUpperCase() === "IDLE"
                         ? "IDLE"
                         : (cart.currentTask ? cart.currentTask.toUpperCase() : "IDLE");
-                      const stageBtnLabel = activeRequest ? getNextStageButtonLabel(activeRequest.actionState) : null;
-                      void stageBtnLabel;
                       const isIdle = taskStatus === "IDLE";
                       const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
@@ -1336,18 +1321,6 @@ function RequestActivityPage({
   const safePage = Math.min(currentPage, totalPages);
   const paginatedRows = filteredRows.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
-  const formatDate = (dateStr: string) => {
-    if (!dateStr) return "—";
-    const parts = dateStr.split(" ");
-    return parts[0] || dateStr;
-  };
-
-  const formatTime = (dateStr: string) => {
-    if (!dateStr) return "";
-    const parts = dateStr.split(" ");
-    return parts[1] || "";
-  };
-
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -1655,18 +1628,6 @@ function RequestActivityPage({
   );
 }
 
-function generateUID(managers: Manager[]) {
-  const nextNum = managers.length + 1;
-  return `BH${String(nextNum).padStart(3, "0")}`;
-}
-
-function generatePassword() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let pwd = "";
-  for (let i = 0; i < 6; i++) pwd += chars[Math.floor(Math.random() * chars.length)];
-  return pwd;
-}
-
 /* ─── Bellboy Heads Administration Page — Premium ─── */
 function ManagerAdministrationPage({
   managers,
@@ -1709,7 +1670,7 @@ function ManagerAdministrationPage({
         const errData = await response.json().catch(() => null);
         toast.error("Deletion Failed", { description: errData?.message || "Could not delete Bellboy Head." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     }
   };
@@ -1736,7 +1697,7 @@ function ManagerAdministrationPage({
         const errData = await response.json().catch(() => null);
         toast.error("Registration Failed", { description: errData?.message || "Could not register Bellboy Head." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsSubmitting(false);
@@ -2030,13 +1991,11 @@ function HotelConfigurationPage({
   hotelConfig,
   floors,
   carts,
-  managers,
   updateHotelConfig
 }: {
   hotelConfig: HotelConfig;
   floors: Floor[];
   carts: Cart[];
-  managers: Manager[];
   updateHotelConfig: (config: HotelConfig) => void;
 }) {
   const [profile, setProfile] = useState(hotelConfig);
@@ -2084,7 +2043,7 @@ function HotelConfigurationPage({
         const errData = await response.json().catch(() => null);
         toast.error("Update Failed", { description: errData?.message || "Could not update hotel details." });
       }
-    } catch (error) {
+    } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
     } finally {
       setIsUpdating(false);
@@ -2172,7 +2131,7 @@ function HotelConfigurationPage({
           </div>
         ) : (
           <div className="border" style={{ borderColor: "var(--lux-border)", backgroundColor: "var(--lux-bg-card)" }}>
-            {profileFields.map((field, idx) => {
+            {profileFields.map((field) => {
               const Icon = field.icon;
               return (
                 <div key={field.label} className="lux-info-row">
@@ -2235,7 +2194,6 @@ export default function HotelOpsWorkspace() {
     user,
     logout,
     hotelConfig,
-    setupHotel,
     updateHotelConfig,
     carts,
     floors,
@@ -2246,7 +2204,6 @@ export default function HotelOpsWorkspace() {
     updateCartStatus,
     createRequest,
     addNotification,
-    advanceRequestForCart,
     createManager,
     disableManager,
     enableManager,
@@ -2367,25 +2324,6 @@ export default function HotelOpsWorkspace() {
     playReceptionChime();
     setActiveNotificationPopup(newReq);
     toast.success("Reception: Guest Request Logged", { description: `Floor ${floorNum}, Room ${room}: ${notifType}` });
-  };
-
-  const handleSimulateNotification = () => {
-    const floorNum = floors.length > 0 ? (floors[Math.floor(Math.random() * floors.length)].floorNumber) : Math.floor(Math.random() * 4) + 1;
-    const roomNum = `${floorNum}0${Math.floor(Math.random() * 9) + 1}`;
-    const luggageServices = [
-      "Guest Luggage Pickup (Check-Out)",
-      "Guest Luggage Delivery (Check-In)",
-      "Luggage Assistance Request",
-      "Express Luggage Transfer"
-    ];
-    const randomType = luggageServices[Math.floor(Math.random() * luggageServices.length)];
-    const newReq = addNotification(floorNum, roomNum, randomType);
-    playReceptionChime();
-    setActiveNotificationPopup(newReq);
-    toast.info("🛎️ PackCheck Guest Order Received", {
-      description: `Floor ${floorNum}, Room ${roomNum}: ${randomType}`,
-      className: "lux-toast-info"
-    });
   };
 
   const pendingNotificationsCount = useMemo(() => {
@@ -2739,7 +2677,6 @@ export default function HotelOpsWorkspace() {
             removeCart={removeCart}
             updateCartStatus={updateCartStatus}
             createRequest={createRequest}
-            advanceRequestForCart={advanceRequestForCart}
             requests={requests}
             clearRoomRequestInFirebase={clearRoomRequestInFirebase}
           />
@@ -2769,7 +2706,6 @@ export default function HotelOpsWorkspace() {
             hotelConfig={hotelConfig}
             floors={floors}
             carts={carts}
-            managers={managers}
             updateHotelConfig={updateHotelConfig}
           />
         )}

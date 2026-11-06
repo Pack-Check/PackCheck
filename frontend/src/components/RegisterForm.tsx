@@ -173,7 +173,7 @@ export default function RegisterForm({ onSuccess }: RegisterFormProps) {
         const errorData = await response.json().catch(() => null);
         setErrors({ general: errorData?.message || "Registration failed. Please try again." });
       }
-    } catch (error) {
+    } catch {
       setErrors({ general: "Unable to connect to the server." });
     } finally {
       setIsProvisioning(false);
