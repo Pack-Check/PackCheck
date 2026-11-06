@@ -493,7 +493,6 @@ function FleetOperationsPage({
   const [confirmDeleteCartId, setConfirmDeleteCartId] = useState<string | null>(null);
   const [isDeletingCart, setIsDeletingCart] = useState(false);
   const [isChangingModeCartId, setIsChangingModeCartId] = useState<string | null>(null);
-  const [sentRequests, setSentRequests] = useState<Set<string>>(new Set());
   const [requestCart, setRequestCart] = useState<Cart | null>(null);
   const [requestFloor, setRequestFloor] = useState("");
   const [requestRoom, setRequestRoom] = useState("");
@@ -605,24 +604,6 @@ function FleetOperationsPage({
     }
   };
 
-  useEffect(() => {
-    setSentRequests(prev => {
-      const updated = new Set(prev);
-      let changed = false;
-      for (const id of prev) {
-        const cart = carts.find(c => c.id === id);
-        if (cart) {
-          const task = cart.currentTask ? cart.currentTask.toUpperCase() : "";
-          if (task === "WAITING" || task === "IN_PROGRESS" || task === "CART_REACHED_GUEST" || task === "COMPLETED" || task === "IDLE" || task === "READY FOR DISPATCH") {
-            updated.delete(id);
-            changed = true;
-          }
-        }
-      }
-      return changed ? updated : prev;
-    });
-  }, [carts]);
-
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
 
   const submitRequest = async (event: React.FormEvent) => {
@@ -647,7 +628,6 @@ function FleetOperationsPage({
       });
 
       if (response.ok) {
-        setSentRequests(prev => new Set(prev).add(requestCart.id));
         createRequest(requestCart, Number(requestFloor), requestRoom.trim());
         if (clearRoomRequestInFirebase) {
           void clearRoomRequestInFirebase(Number(requestFloor), requestRoom.trim());
@@ -875,7 +855,7 @@ function FleetOperationsPage({
                       const stageBtnLabel = activeRequest ? getNextStageButtonLabel(activeRequest.actionState) : null;
                       void stageBtnLabel;
                       const isIdle = taskStatus === "IDLE";
-                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent" || sentRequests.has(cart.id));
+                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
                       if (!isIdle && taskStatus === "WAITING") {
                         requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>Waiting</span>;
@@ -2274,7 +2254,6 @@ export default function HotelOpsWorkspace() {
     updateRequestStatus,
     assignCartToRequest,
     clearRoomRequestInFirebase,
-    latestFirebaseNotification
   } = useAuth();
   const [tab, setTab] = useState<WorkspaceTab>("overview");
 
@@ -2289,30 +2268,10 @@ export default function HotelOpsWorkspace() {
   const prevRequestsMapRef = useRef<Map<string, OperationalRequest>>(new Map());
   const isInitialRequestsRef = useRef(true);
 
-  // Trigger popup when latestFirebaseNotification changes from AuthContext
-  useEffect(() => {
-    if (latestFirebaseNotification) {
-      const isReal =
-        latestFirebaseNotification.status === "Pending" &&
-        latestFirebaseNotification.title &&
-        latestFirebaseNotification.title !== "No Active Request" &&
-        latestFirebaseNotification.requestType !== "No Active Request" &&
-        !latestFirebaseNotification.title.toLowerCase().includes("no active");
-      if (!isReal) return;
-
-      playReceptionChime();
-      setActiveNotificationPopup(latestFirebaseNotification);
-      toast.info("🛎️ PackCheck Guest Order Received", {
-        description: `${latestFirebaseNotification.reqRoom ? (latestFirebaseNotification.reqRoom.toLowerCase().startsWith("room") ? latestFirebaseNotification.reqRoom : `Room ${latestFirebaseNotification.reqRoom}`) : `Room ${latestFirebaseNotification.floor}01`} (Floor ${latestFirebaseNotification.reqFloor ?? latestFirebaseNotification.floor ?? 1}): ${latestFirebaseNotification.title || "Guest Request"}`,
-        className: "lux-toast-info"
-      });
-    }
-  }, [latestFirebaseNotification]);
-
   // Listen to window custom event for real-time Firebase writes
   useEffect(() => {
-    const handleFirebaseNotif = (e: any) => {
-      const req = e.detail;
+    const handleFirebaseNotif = (event: Event) => {
+      const req = (event as CustomEvent<OperationalRequest>).detail;
       if (req) {
         const isReal =
           req.status === "Pending" &&

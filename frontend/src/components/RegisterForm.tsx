@@ -11,13 +11,23 @@ interface RegisterFormProps {
   onSuccess: () => void;
 }
 
+interface FieldProps {
+  label: string;
+  name: string;
+  value: string;
+  onChange: (value: string, name: string) => void;
+  type?: "text" | "number";
+  autoComplete?: string;
+  error?: string;
+}
+
 const inputCn = (hasError: boolean) =>
   cn(
     "w-full border px-4 py-3 text-sm transition-all duration-300 rounded-none focus:outline-none",
     hasError ? "" : ""
   );
 
-function Field({ label, name, value, onChange, type = "text", autoComplete = "off", error }: any) {
+function Field({ label, name, value, onChange, type = "text", autoComplete = "off", error }: FieldProps) {
   return (
     <div className="space-y-1.5 group">
       <div className="flex justify-between items-baseline">
