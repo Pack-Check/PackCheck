@@ -164,16 +164,26 @@ jobs:
           arduino-cli lib install PubSubClient ArduinoJson "WiFiManager@2.0.17" VL53L0X "Adafruit MPU6050" "Adafruit Unified Sensor" "Adafruit BusIO"
       - name: Fix WiFiManager ESP32 format warning
         run: |
-          python3 - <<'PY'
+          python3 -c '
           from pathlib import Path
 
           library = Path.home() / "Arduino/libraries/WiFiManager/WiFiManager.cpp"
           source = library.read_bytes()
-          old = b'"[MEM] free: %5d | max: %5d | frag: %3d%% \\n"'
-          new = b'"[MEM] free: %5lu | max: %5d | frag: %3d%% \\n"'
-          if source.count(old) != 1:
-              raise SystemExit(f"Expected one WiFiManager format string in {library}")
-          library.write_bytes(source.replace(old, new, 1))
+          old = b"free: %5d | max: %5d"
+          new = b"free: %5lu | max: %5d"
+          lines = source.splitlines(keepends=True)
+          matches = [
+              index
+              for index, line in enumerate(lines)
+              if b"_debugPort.printf(" in line
+              and old in line
+              and not line.lstrip().startswith(b"//")
+          ]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected one active WiFiManager format string in {library}")
+          lines[matches[0]] = lines[matches[0]].replace(old, new, 1)
+          library.write_bytes(b"".join(lines))
+          '
       - name: Compile ESP32-S3 sketch
         run: |
           mkdir -p "$RUNNER_TEMP/PackCheck"
