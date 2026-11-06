@@ -16,7 +16,7 @@ interface FieldProps {
   name: string;
   value: string;
   onChange: (value: string, name: string) => void;
-  type?: string;
+  type?: "text" | "number";
   autoComplete?: string;
   error?: string;
 }

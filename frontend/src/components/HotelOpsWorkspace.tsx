@@ -493,7 +493,6 @@ function FleetOperationsPage({
   const [confirmDeleteCartId, setConfirmDeleteCartId] = useState<string | null>(null);
   const [isDeletingCart, setIsDeletingCart] = useState(false);
   const [isChangingModeCartId, setIsChangingModeCartId] = useState<string | null>(null);
-  const [sentRequests, setSentRequests] = useState<Set<string>>(new Set());
   const [requestCart, setRequestCart] = useState<Cart | null>(null);
   const [requestFloor, setRequestFloor] = useState("");
   const [requestRoom, setRequestRoom] = useState("");
@@ -605,26 +604,6 @@ function FleetOperationsPage({
     }
   };
 
-  useEffect(() => {
-    // Keep the temporary sent indicator until the cart reports request progression.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSentRequests(prev => {
-      const updated = new Set(prev);
-      let changed = false;
-      for (const id of prev) {
-        const cart = carts.find(c => c.id === id);
-        if (cart) {
-          const task = cart.currentTask ? cart.currentTask.toUpperCase() : "";
-          if (task === "WAITING" || task === "IN_PROGRESS" || task === "CART_REACHED_GUEST" || task === "COMPLETED" || task === "IDLE" || task === "READY FOR DISPATCH") {
-            updated.delete(id);
-            changed = true;
-          }
-        }
-      }
-      return changed ? updated : prev;
-    });
-  }, [carts]);
-
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
 
   const submitRequest = async (event: React.FormEvent) => {
@@ -649,7 +628,6 @@ function FleetOperationsPage({
       });
 
       if (response.ok) {
-        setSentRequests(prev => new Set(prev).add(requestCart.id));
         createRequest(requestCart, Number(requestFloor), requestRoom.trim());
         if (clearRoomRequestInFirebase) {
           void clearRoomRequestInFirebase(Number(requestFloor), requestRoom.trim());
@@ -877,7 +855,7 @@ function FleetOperationsPage({
                       const stageBtnLabel = activeRequest ? getNextStageButtonLabel(activeRequest.actionState) : null;
                       void stageBtnLabel;
                       const isIdle = taskStatus === "IDLE";
-                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent" || sentRequests.has(cart.id));
+                      const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
                       if (!isIdle && taskStatus === "WAITING") {
                         requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>Waiting</span>;
