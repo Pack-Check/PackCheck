@@ -85,23 +85,25 @@ jobs:
               }
             }
 
-            const missingApprovals = requiredReviewers.filter((login) => {
+            const approvedReviewers = requiredReviewers.filter((login) => {
               const review = latestReviewByReviewer.get(login.toLowerCase());
-              return !review
-                || review.state !== "APPROVED"
-                || review.commit_id !== currentPull.head.sha;
+              return review
+                && review.state === "APPROVED"
+                && review.commit_id === currentPull.head.sha;
             });
 
-            if (missingApprovals.length > 0) {
+            if (approvedReviewers.length === 0) {
               core.setOutput("approved", "false");
               core.notice(
-                `CI is waiting for approval of the latest commit from: ${missingApprovals.join(", ")}`,
+                `CI is waiting for approval of the latest commit from at least one of: ${requiredReviewers.join(", ")}`,
               );
               return;
             }
 
             core.setOutput("approved", "true");
-            core.info("All eligible designated reviewers approved the latest commit.");
+            core.info(
+              `The latest commit was approved by ${approvedReviewers.join(", ")}.`,
+            );
 
   frontend:
     name: Frontend checks

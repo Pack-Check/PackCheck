@@ -200,9 +200,9 @@ cd backend
 ```
 
 The GitHub Actions CI workflow runs these checks and compiles the ESP32-S3
-firmware on pushes to `main`. On pull requests, it waits until all designated
-reviewers other than the PR author have approved the latest commit before
-running CI. Firmware is compile-checked because the repository does not
+firmware on pushes to `main`. On pull requests, it waits until at least one
+designated reviewer other than the PR author has approved the latest commit
+before running CI. Firmware is compile-checked because the repository does not
 currently include hardware-independent firmware unit tests.
 
 ---

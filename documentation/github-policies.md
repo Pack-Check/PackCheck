@@ -21,12 +21,11 @@ Apply these rules to the `main` branch:
   `main`.
 - Only designated code owners should be granted repository access and
   participate in its pull requests.
-- Every designated reviewer other than the PR author must approve before
-  merging. If one of the three designated reviewers opens the PR, the other
-  two must approve; otherwise all three must approve.
-- If a PR is merged without all required approvals, add the `bypassowners` tag
-  (GitHub PR label) and document the reason for bypassing the missing owners
-  in the PR before merging.
+- At least one designated reviewer other than the PR author must approve the
+  latest commit before merging.
+- If a PR is merged without the required approval, add the `bypassowners` tag
+  (GitHub PR label) and document the reason for bypassing approval in the PR
+  before merging.
 - Get human approval before merging. A comment or "Changes requested" review
   is not an approval.
 - Re-review after substantial changes and resolve review conversations before
@@ -57,18 +56,18 @@ Findings are advisory and should be confirmed by the code owners.
 
 ## Merge protection and CI
 
-The review-request workflow only requests reviews; it does not verify that all
-required approvals have arrived or block a merge. Before merging, confirm that
-every designated reviewer other than the PR author has approved. Do not merge
-early.
+The review-request workflow only requests reviews; it does not verify that the
+required approval has arrived or block a merge. Before merging, confirm that at
+least one designated reviewer other than the PR author has approved the latest
+commit. Do not merge early.
 
 The review-request workflow runs when a PR is opened, independently of CI. The
-CI workflow checks that every designated reviewer other than the PR author has
-approved the latest commit before starting its frontend, backend, and firmware
-jobs. It rechecks on approval changes and new commits; a new commit therefore
-requires fresh approvals before CI starts for that revision. The CI jobs do not
-run while approvals are pending. Pushes to `main` and manual CI runs do not
-require a PR approval gate.
+CI workflow checks that at least one designated reviewer other than the PR
+author has approved the latest commit before starting its frontend, backend,
+and firmware jobs. It rechecks on approval changes and new commits; a new
+commit therefore requires a fresh approval before CI starts for that revision.
+The CI jobs do not run while approval is pending. Pushes to `main` and manual
+CI runs do not require a PR approval gate.
 
 The `All CI checks` job completes only after all three CI jobs have succeeded.
 **Do not merge unless `All CI checks` has succeeded. CI success is mandatory

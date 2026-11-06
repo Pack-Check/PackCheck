@@ -12,7 +12,7 @@ Closes #
 
 ## Reviewer approval bypass
 
-- [ ] All required Code Owner approvals are present.
+- [ ] At least one designated reviewer other than the PR author has approved.
 - [ ] Approval is bypassed; add the `bypassowners` label and explain the
   reason below.
 
