@@ -72,36 +72,6 @@ void displayPowerOn()
 
     Serial.println("DISPLAY POWER: ON COMPLETE");
 }
-// void displayPowerOn()
-// {
-//     /*
-//      * IMPORTANT:
-//      *
-//      * If the display is already ON, do absolutely
-//      * nothing. This prevents unnecessary GPIO changes,
-//      * delays, and DWIN reboots.
-//      */
-//     if (displayPowered)
-//     {
-//         return;
-//     }
-
-//     Serial.println("DISPLAY POWER: ON");
-
-//     digitalWrite(DISPLAY_POWER_PIN, HIGH);
-
-//     /*
-//      * DWIN completely reboots when power is restored.
-//      * Give it enough time to boot before sending any
-//      * page commands.
-//      */
-//     delay(1500);
-
-//     displayPowered = true;
-//     lastDisplayActivity = millis();
-
-//     Serial.println("DISPLAY POWER: ON COMPLETE");
-// }
 
 
 // =====================================================

@@ -13,12 +13,3 @@ bool sleepTOFSensors();
 bool wakeTOFSensors();
 
 #endif
-
-// #ifndef TOF_SENSOR_H
-// #define TOF_SENSOR_H
-
-// bool initTOFSensors();
-
-// int readTOF1();
-// int readTOF2();
-// #endif

@@ -17,23 +17,6 @@ public class FloorConfigurationService {
         this.floorRepository = floorRepository;
     }
 
-//    @Transactional
-//    public Floor configureBssid(
-//            Long floorId,
-//            String bssid1,
-//            String bssid2) {
-//
-//        Floor floor = floorRepository.findById(floorId)
-//                .orElseThrow(() ->
-//                        new IllegalArgumentException(
-//                                "Floor not found."
-//                        ));
-//
-//        floor.setBssid1(bssid1);
-//        floor.setBssid2(bssid2);
-//
-//        return floorRepository.save(floor);
-//    }
     @Transactional
     public Floor configureBssid(
             Long floorId,
@@ -87,51 +70,6 @@ public class FloorConfigurationService {
 
         return floorRepository.save(floor);
     }
-//    @Transactional
-//    public Floor configureBssid(
-//            Long floorId,
-//            String bssid1,
-//            String bssid2,
-//            String bssid3,
-//            String bssid4,
-//            String bssid5,
-//            String bssid6,
-//            String bssid7) {
-//
-//        Floor floor = floorRepository.findById(floorId)
-//                .orElseThrow(() ->
-//                        new IllegalArgumentException(
-//                                "Floor not found."
-//                        ));
-//
-//        floor.setBssid1(bssid1);
-//        floor.setBssid2(bssid2);
-//        floor.setBssid3(bssid3);
-//        floor.setBssid4(bssid4);
-//        floor.setBssid5(bssid5);
-//        floor.setBssid6(bssid6);
-//        floor.setBssid7(bssid7);
-//
-//        return floorRepository.save(floor);
-//    }
-//    @Transactional(readOnly = true)
-//    public Integer getFloorForBssid(
-//            Long hotelId,
-//            String bssid) {
-//
-//        return floorRepository
-//                .findByHotelHotelIdAndBssid1(hotelId, bssid)
-//                .or(() ->
-//                        floorRepository
-//                                .findByHotelHotelIdAndBssid2(
-//                                        hotelId,
-//                                        bssid
-//                                )
-//                )
-//                .map(Floor::getFloorNumber)
-//                .orElse(null);
-//    }
-//
     @Transactional(readOnly = true)
     public Integer getFloorForBssid(
             Long hotelId,

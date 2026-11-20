@@ -190,7 +190,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/PackCheck"
           cp -R firmware/. "$RUNNER_TEMP/PackCheck/"
-          arduino-cli compile --fqbn esp32:esp32:esp32s3 --warnings all "$RUNNER_TEMP/PackCheck"
+          arduino-cli compile --fqbn esp32:esp32:esp32s3:PartitionScheme=huge_app --warnings all "$RUNNER_TEMP/PackCheck"
 
   all-checks:
     name: All CI checks

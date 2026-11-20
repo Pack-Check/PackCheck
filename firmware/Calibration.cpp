@@ -214,49 +214,6 @@ bool initCalibration()
     return validateCalibration();
 }
 
-// bool calibrateSensors()
-// {
-    
-
-//     long tof1Sum = 0;
-//     long tof2Sum = 0;
-
-//     float pitchSum = 0.0f;
-//     float rollSum = 0.0f;
-
-//     Serial.println();
-//     Serial.println("================================");
-//     Serial.println("Calibrating...");
-//     Serial.println("Keep the cart stationary.");
-//     Serial.println("================================");
-
-//     for (int i = 0; i < TOF_CALIBRATION_SAMPLES; i++)
-//     {
-//         tof1Sum += readTOF1();
-//         tof2Sum += readTOF2();
-
-//         pitchSum += getPitch();
-//         rollSum += getRoll();
-
-//         delay(5);
-//     }
-
-//     calibration.tof1 = tof1Sum / TOF_CALIBRATION_SAMPLES;
-//     calibration.tof2 = tof2Sum / TOF_CALIBRATION_SAMPLES;
-
-//     calibration.pitch = pitchSum / TOF_CALIBRATION_SAMPLES;
-//     calibration.roll = rollSum / TOF_CALIBRATION_SAMPLES;
-
-//     calibration.calibrated = true;
-//     saveCalibration();
-//     Serial.println();
-//     Serial.println("Calibration Complete");
-
-//     Serial.print("TOF1   : ");
-//     Serial.println(calibration.tof1);
-
-//     Serial.print("TOF2   : ");
-//     Serial.println(calibration.tof2);
 
 //     Serial.print("Pitch  : ");
 //     Serial.println(calibration.pitch, 2);

@@ -70,10 +70,6 @@ void showRequestPage()
     jumpToPage(PAGE_NEW_REQUEST);
     showTFTNewRequestPage();
 }
-// void showRequestPage()
-// {
-//     jumpToPage(PAGE_NEW_REQUEST);
-// }
 
 void showActiveTaskPage()
 {
@@ -104,16 +100,6 @@ void showDiagnosticPage()
     updateDiagnosticData();
 }
 
-// void updateHomeData()
-// {
-//     sendTextToVP(VP_FLOOR, dummyFloor,10);
-
-//     sendTextToVP(VP_BATTERY, dummyBattery,6);
-
-//     sendTextToVP(VP_CART_ID, dummyCartID,16);
-
-//     sendTextToVP(VP_STATUS, dummyStatus,20);
-// }
 void updateHomeData()
 {
     int currentFloor = getCurrentFloor();

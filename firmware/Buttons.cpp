@@ -112,52 +112,6 @@ void handleCalibrationPageButton()
 
     buttonLastState = currentState;
 }
-// void handleCalibrationPageButton()
-// {
-//     bool currentState =
-//         digitalRead(CALIBRATION_PAGE_BUTTON);
-//     Serial.print("GPIO5 = ");
-//     Serial.println(digitalRead(CALIBRATION_PAGE_BUTTON));
-//     // Button pressed
-//     if (buttonLastState == HIGH && currentState == LOW)
-//     {
-//         buttonPressStart = millis();
-//     }
-
-//     // Button released
-//     if (buttonLastState == LOW && currentState == HIGH)
-//     {
-//         unsigned long pressDuration =
-//             millis() - buttonPressStart;
-
-//         // Hold for 2 seconds -> OPEN
-//         if (pressDuration >= HOLD_TIME_MS)
-//         {
-//             if (!calibrationPageOpen)
-//             {
-//                 calibrationPageOpen = true;
-
-//                 showTFTCalibrationPage();
-//             }
-//         }
-//         // Short press -> CLOSE
-//         else
-//         {
-//             if (calibrationPageOpen)
-//             {
-//                 calibrationPageOpen = false;
-
-//                 showCurrentHomePage();
-//             }
-//         }
-
-//         buttonPressStart = 0;
-//     }
-
-//     buttonLastState = currentState;
-// }
-
-
 void handleCalibrationButton()
 {
     bool currentState =
@@ -213,25 +167,6 @@ void handleCalibrationButton()
 
     calibrationButtonLastState = currentState;
 }
-// void handleCalibrationButton()
-// {
-//     bool currentState =
-//         digitalRead(CALIBRATION_BUTTON);
-
-//     // Button pressed
-//     if (calibrationButtonLastState == HIGH &&
-//         currentState == LOW)
-//     {
-//         if (calibrationPageOpen)
-//         {
-//             Serial.println("Calibration button pressed.");
-//             calibrateSensors();
-//         }
-//     }
-
-//     calibrationButtonLastState = currentState;
-// }
-
 void handleAcceptRequestButton()
 {
     bool currentState = digitalRead(ACCEPT_REQUEST_BUTTON);

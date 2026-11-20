@@ -157,59 +157,6 @@ bool initTOFSensors()
 
     return true;
 }
-
-
-// int readTOF1()
-// {
-//     int distance =
-//         tof1.readRangeContinuousMillimeters();
-
-//     if (tof1.timeoutOccurred())
-//     {
-//         Serial.println(
-//             "TOF1 ERROR: Measurement timeout."
-//         );
-
-//         return -1;
-//     }
-
-//     if (distance <= 0 || distance == 65535)
-//     {
-//         Serial.print("TOF1 INVALID: ");
-//         Serial.println(distance);
-
-//         return -1;
-//     }
-
-//     return distance;
-// }
-
-
-// int readTOF2()
-// {
-//     int distance =
-//         tof2.readRangeContinuousMillimeters();
-
-//     if (tof2.timeoutOccurred())
-//     {
-//         Serial.println(
-//             "TOF2 ERROR: Measurement timeout."
-//         );
-
-//         return -1;
-//     }
-
-//     if (distance <= 0 || distance == 65535)
-//     {
-//         Serial.print("TOF2 INVALID: ");
-//         Serial.println(distance);
-
-//         return -1;
-//     }
-
-//     return distance;
-// }
-
 // =====================================================
 // FILTERED READS  (median-of-5 + EMA, hold last good value)
 // =====================================================
@@ -368,78 +315,10 @@ bool wakeTOFSensors()
         return false;
     }
 
-    // Serial.println("TOF: WAKE COMPLETE");
-        resetFilter(f1);
+    resetFilter(f1);
     resetFilter(f2);
 
     Serial.println("TOF: WAKE COMPLETE");
 
     return true;
 }
-
-
-
-// #include "TOFSensor.h"
-// #include "Config.h"
-
-// #include <Wire.h>
-// #include <VL53L0X.h>
-
-// VL53L0X tof1;
-// VL53L0X tof2;
-// bool initTOFSensors()
-// {
-//     Wire.begin(I2C_SDA, I2C_SCL);
-//     Wire.setClock(400000);
-
-//     pinMode(TOF1_XSHUT_PIN, OUTPUT);
-//     pinMode(TOF2_XSHUT_PIN, OUTPUT);
-
-//     digitalWrite(TOF1_XSHUT_PIN, LOW);
-//     digitalWrite(TOF2_XSHUT_PIN, LOW);
-
-//     delay(20);
-
-//     // Wake TOF1
-//     digitalWrite(TOF1_XSHUT_PIN, HIGH);
-//     delay(20);
-
-//     tof1.setTimeout(500);
-
-//     if (!tof1.init())
-//     {
-//         Serial.println("Failed to initialize TOF1");
-//         return false;
-//     }
-
-//     tof1.setAddress(TOF1_ADDRESS);
-
-//     // Wake TOF2
-//     digitalWrite(TOF2_XSHUT_PIN, HIGH);
-//     delay(20);
-
-//     tof2.setTimeout(500);
-
-//     if (!tof2.init())
-//     {
-//         Serial.println("Failed to initialize TOF2");
-//         return false;
-//     }
-
-//     tof1.startContinuous();
-//     tof2.startContinuous();
-
-//     Serial.println("Both TOF sensors initialized");
-
-//     return true;
-// }
-
-// int readTOF1()
-// {
-//     return tof1.readRangeContinuousMillimeters();
-// }
-
-// int readTOF2()
-// {
-//     return tof2.readRangeContinuousMillimeters();
-// }
