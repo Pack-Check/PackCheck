@@ -175,7 +175,7 @@ Hold **GPIO 17** (WIFI_SETUP_BUTTON) during boot to launch the `PackCheck-Setup`
 | POST | `/packcheck/floors` | ADMIN | Add a floor |
 | DELETE | `/packcheck/floors` | ADMIN | Remove a floor |
 | GET | `/packcheck/carts/active/count` | Auth | Active cart count |
-| GET /POST | `/packcheck/tasks` | Auth | Task management |
+| POST | `/packcheck/request` | Auth | Create task request |
 | GET | `/ws/**` | Public | WebSocket endpoint |
 
 ---
