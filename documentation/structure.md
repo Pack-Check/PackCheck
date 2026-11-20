@@ -132,7 +132,6 @@ firmware/
 ├── MPUManager.cpp / .h      ← MPU6050 IMU — motion/tilt detection
 ├── Occupancy.cpp / .h       ← Occupancy state machine (AVAILABLE / OCCUPIED)
 ├── Motion.cpp / .h          ← Motion state (MOVING / STATIONARY)
-├── BSSIDHasher.cpp / .h     ← Scans Wi-Fi BSSIDs, hashes for floor fingerprinting
 │
 ├── DisplayManager.cpp / .h  ← High-level display state machine
 ├── TFTDisplay.cpp / .h      ← ILI9341 TFT rendering (status, floor, task overlays)

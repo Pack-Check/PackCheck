@@ -8,7 +8,6 @@
 #include "DGUS.h"
 #include "DisplayManager.h"
 #include "Buzzer.h"
-#include "BSSIDHasher.h"
 #include "NetworkManager.h"
 
 namespace

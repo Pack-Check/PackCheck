@@ -553,11 +553,6 @@ void showTFTHomePage(
     }
 }
 
-// void updateTFTHomePage(bool wifiConnected)
-// {
-//     showTFTHomePage(wifiConnected);
-// }
-
 // --------------------------------------------------
 // Calibration / Diagnostic page
 // --------------------------------------------------

@@ -8,6 +8,5 @@ void initWiFi();
 void checkWiFi();
 
 bool isWiFiConnected();
-String getSavedSSID();
 
 #endif

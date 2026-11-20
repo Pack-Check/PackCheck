@@ -310,9 +310,6 @@ void updateSensorPowerManager()
 
     while (millis() - occupancyCheckStart < 6500)
     {
-        //distance1 = readTOF1();
-        //distance2 = readTOF2();
-
         occupancy = getOccupancyStatus();
         motion = getMotionStatus();
         mqtt.loop();
@@ -346,60 +343,6 @@ void updateSensorPowerManager()
 
         delay(20);
     }
-    // OccupancyStatus occupancy = CART_EMPTY;
-    // MotionStatus motion = CART_STATIONARY;
-
-    // int distance1 = 0;
-    // int distance2 = 0;
-
-    // for (int i = 0; i < 3; i++)
-    // {
-    //     distance1 = readTOF1();
-    //     distance2 = readTOF2();
-
-    //     /*
-    //     * getOccupancyStatus() reads the TOFs itself
-    //     * and updates its internal 3-sample filter.
-    //     */
-    //     occupancy = getOccupancyStatus();
-
-    //     /*
-    //     * getMotionStatus() reads the MPU and compares
-    //     * against the previous acceleration magnitude.
-    //     */
-    //     motion = getMotionStatus();
-
-    //     Serial.print("40s sample ");
-    //     Serial.print(i + 1);
-    //     Serial.print(" | TOF1: ");
-    //     Serial.print(distance1);
-    //     Serial.print(" mm | TOF2: ");
-    //     Serial.print(distance2);
-    //     Serial.print(" mm | Occupancy: ");
-
-    //     if (occupancy == CART_OCCUPIED)
-    //     {
-    //         Serial.print("OCCUPIED");
-    //     }
-    //     else
-    //     {
-    //         Serial.print("EMPTY");
-    //     }
-
-    //     Serial.print(" | Motion: ");
-
-    //     if (motion == CART_MOVING)
-    //     {
-    //         Serial.println("MOVING");
-    //     }
-    //     else
-    //     {
-    //         Serial.println("STATIONARY");
-    //     }
-
-    //     delay(100);
-    // }
-
 
     /*
     * -------------------------------------------------
