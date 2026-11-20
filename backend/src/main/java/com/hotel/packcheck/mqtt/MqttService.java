@@ -361,18 +361,25 @@ public class MqttService implements MqttCallback {
                         cartId +
                         "/task";
 
-        String payload =
-                """
-                {
-                    "requestedFloor": %d,
-                    "requestedRoom": "%s",
-                    "taskType": "%s"
-                }
-                """.formatted(
-                        requestedFloor,
-                        requestedRoom,
-                        taskType
-                );
+        java.util.Map<String, Object> payloadMap =
+                new java.util.LinkedHashMap<>();
+        payloadMap.put("requestedFloor", requestedFloor);
+        payloadMap.put("requestedRoom", requestedRoom);
+        payloadMap.put("taskType", taskType != null ? taskType.name() : null);
+
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(payloadMap);
+        } catch (Exception e) {
+            System.err.println(
+                    "Failed to serialize task request payload: "
+                            + e.getMessage()
+            );
+            throw new IllegalStateException(
+                    "Unable to serialize task request payload",
+                    e
+            );
+        }
 
         try {
 
