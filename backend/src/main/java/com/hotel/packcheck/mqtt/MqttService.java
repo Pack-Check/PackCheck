@@ -350,6 +350,34 @@ public class MqttService implements MqttCallback {
         // is not required for the current implementation.
     }
 
+    public String buildTaskRequestPayload(
+            int requestedFloor,
+            String requestedRoom,
+            TaskType taskType) throws Exception {
+
+        Map<String, Object> payloadMap =
+                new HashMap<>();
+
+        payloadMap.put(
+                "requestedFloor",
+                requestedFloor
+        );
+
+        payloadMap.put(
+                "requestedRoom",
+                requestedRoom
+        );
+
+        payloadMap.put(
+                "taskType",
+                taskType.name()
+        );
+
+        return objectMapper.writeValueAsString(
+                payloadMap
+        );
+    }
+
     public void publishTaskRequest(
             String cartId,
             int requestedFloor,
@@ -361,20 +389,16 @@ public class MqttService implements MqttCallback {
                         cartId +
                         "/task";
 
-        String payload =
-                """
-                {
-                    "requestedFloor": %d,
-                    "requestedRoom": "%s",
-                    "taskType": "%s"
-                }
-                """.formatted(
-                        requestedFloor,
-                        requestedRoom,
-                        taskType
-                );
+        String payload;
 
         try {
+
+            payload =
+                    buildTaskRequestPayload(
+                            requestedFloor,
+                            requestedRoom,
+                            taskType
+                    );
 
             MqttMessage message =
                     new MqttMessage(
@@ -402,7 +426,7 @@ public class MqttService implements MqttCallback {
                     "Payload: " + payload
             );
 
-        } catch (MqttException e) {
+        } catch (Exception e) {
 
             System.err.println(
                     "Failed to publish task request: "
