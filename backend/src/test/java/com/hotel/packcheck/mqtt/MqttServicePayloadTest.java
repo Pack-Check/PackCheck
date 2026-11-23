@@ -23,4 +23,3 @@ class MqttServicePayloadTest {
         assertEquals(3, node.get("requestedFloor").asInt());
     }
 }
-</text>
