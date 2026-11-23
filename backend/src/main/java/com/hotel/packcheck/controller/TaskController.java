@@ -46,6 +46,12 @@ public class TaskController {
                     .body("Access denied.");
         }
 
+        if (request.getTaskType() == null) {
+            return ResponseEntity
+                    .badRequest()
+                    .body("taskType must not be null");
+        }
+
         try {
 
             taskService.sendTaskRequest(
@@ -64,4 +70,4 @@ public class TaskController {
                     .body(exception.getMessage());
         }
     }
-}
+}
