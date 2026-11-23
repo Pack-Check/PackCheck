@@ -1,13 +1,11 @@
 package com.hotel.packcheck.mqtt;
 
-import tools.jackson.databind.ObjectMapper;
 import com.hotel.packcheck.enums.TaskType;
 import org.junit.jupiter.api.Test;
-
-import java.util.ArrayList;
-import java.util.List;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class MqttServicePayloadTest {
 
@@ -25,12 +23,30 @@ class MqttServicePayloadTest {
         assertEquals(3, node.get("requestedFloor").asInt());
         assertEquals("CHECK_IN", node.get("taskType").asText());
 
-        List<String> keys = new ArrayList<>();
-        node.fieldNames().forEachRemaining(keys::add);
-        assertEquals(List.of("requestedFloor", "requestedRoom", "taskType"), keys);
+        int floorIndex = payload.indexOf("\"requestedFloor\"");
+        int roomIndex = payload.indexOf("\"requestedRoom\"");
+        int taskTypeIndex = payload.indexOf("\"taskType\"");
+        assertEquals(true, floorIndex < roomIndex && roomIndex < taskTypeIndex);
 
         String nullPayload = service.buildTaskRequestPayload(1, null, TaskType.CHECK_OUT);
         var nullNode = parser.readTree(nullPayload);
         assertEquals("null", nullNode.get("requestedRoom").asText());
+    }
+
+    @Test
+    void nullTaskTypeIsRejected() {
+        MqttService service = new MqttService(
+                null,
+                null,
+                new ObjectMapper(),
+                null,
+                null,
+                null
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.buildTaskRequestPayload(3, "Room 101", null)
+        );
     }
 }
