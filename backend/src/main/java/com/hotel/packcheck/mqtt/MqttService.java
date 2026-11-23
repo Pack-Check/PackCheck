@@ -4,6 +4,7 @@ import com.hotel.packcheck.config.MqttConfig;
 import com.hotel.packcheck.dto.CartStatusMessage;
 import com.hotel.packcheck.entity.Cart;
 import com.hotel.packcheck.enums.CartMode;
+import com.hotel.packcheck.enums.TaskType;
 import com.hotel.packcheck.repository.CartRepository;
 import com.hotel.packcheck.service.CartFloorStateService;
 import com.hotel.packcheck.service.FirebaseRealtimeService;
@@ -18,10 +19,12 @@ import org.eclipse.paho.mqttv5.common.MqttException;
 import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.eclipse.paho.mqttv5.common.packet.MqttProperties;
 import org.springframework.stereotype.Service;
-import com.hotel.packcheck.enums.TaskType;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -350,6 +353,38 @@ public class MqttService implements MqttCallback {
         // is not required for the current implementation.
     }
 
+    String buildTaskRequestPayload(
+            int requestedFloor,
+            String requestedRoom,
+            TaskType taskType) throws JacksonException {
+
+        if (taskType == null) {
+            throw new IllegalArgumentException("taskType must not be null");
+        }
+
+        Map<String, Object> payloadMap =
+                new LinkedHashMap<>();
+
+        payloadMap.put(
+                "requestedFloor",
+                requestedFloor
+        );
+
+        payloadMap.put(
+                "requestedRoom",
+                String.valueOf(requestedRoom)
+        );
+
+        payloadMap.put(
+                "taskType",
+                taskType.name()
+        );
+
+        return objectMapper.writeValueAsString(
+                payloadMap
+        );
+    }
+
     public void publishTaskRequest(
             String cartId,
             int requestedFloor,
@@ -361,20 +396,16 @@ public class MqttService implements MqttCallback {
                         cartId +
                         "/task";
 
-        String payload =
-                """
-                {
-                    "requestedFloor": %d,
-                    "requestedRoom": "%s",
-                    "taskType": "%s"
-                }
-                """.formatted(
-                        requestedFloor,
-                        requestedRoom,
-                        taskType
-                );
+        String payload;
 
         try {
+
+            payload =
+                    buildTaskRequestPayload(
+                            requestedFloor,
+                            requestedRoom,
+                            taskType
+                    );
 
             MqttMessage message =
                     new MqttMessage(
@@ -402,7 +433,7 @@ public class MqttService implements MqttCallback {
                     "Payload: " + payload
             );
 
-        } catch (MqttException e) {
+        } catch (JacksonException | MqttException e) {
 
             System.err.println(
                     "Failed to publish task request: "
