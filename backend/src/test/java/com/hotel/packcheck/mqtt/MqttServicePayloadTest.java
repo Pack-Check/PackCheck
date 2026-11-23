@@ -1,11 +1,10 @@
 package com.hotel.packcheck.mqtt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.hotel.packcheck.enums.TaskType;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MqttServicePayloadTest {
 
@@ -21,5 +20,6 @@ class MqttServicePayloadTest {
         var node = parser.readTree(payload);
         assertEquals(room, node.get("requestedRoom").asText());
         assertEquals(3, node.get("requestedFloor").asInt());
+        assertEquals("CHECK_IN", node.get("taskType").asText());
     }
 }
