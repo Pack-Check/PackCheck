@@ -19,9 +19,10 @@ import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.eclipse.paho.mqttv5.common.packet.MqttProperties;
 import org.springframework.stereotype.Service;
 import com.hotel.packcheck.enums.TaskType;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -350,13 +351,13 @@ public class MqttService implements MqttCallback {
         // is not required for the current implementation.
     }
 
-    public String buildTaskRequestPayload(
+    String buildTaskRequestPayload(
             int requestedFloor,
             String requestedRoom,
-            TaskType taskType) throws Exception {
+            TaskType taskType) throws JacksonException {
 
         Map<String, Object> payloadMap =
-                new HashMap<>();
+                new LinkedHashMap<>();
 
         payloadMap.put(
                 "requestedFloor",
@@ -365,7 +366,7 @@ public class MqttService implements MqttCallback {
 
         payloadMap.put(
                 "requestedRoom",
-                requestedRoom
+                String.valueOf(requestedRoom)
         );
 
         payloadMap.put(
@@ -426,10 +427,7 @@ public class MqttService implements MqttCallback {
                     "Payload: " + payload
             );
 
-        } catch (Exception e) {
-
-            System.err.println(
-                    "Failed to publish task request: "
+        } catch (JacksonException | MqttException e) {
                             + e.getMessage()
             );
 
