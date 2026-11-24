@@ -271,7 +271,7 @@ function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig:
       }
     };
     fetchCounts();
-  }, [carts.length]);
+  }, [carts]);
 
   const availableCarts = carts.filter((cart) => cart.occupancy === "AVAILABLE" && cart.status === "Active").length;
   const occupiedCarts = carts.filter((cart) => cart.occupancy === "OCCUPIED").length;
