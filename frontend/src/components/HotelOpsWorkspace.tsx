@@ -1187,11 +1187,9 @@ function RequestActivityPage({
   const [isAssigning, setIsAssigning] = useState(false);
 
   const availableCartsList = useMemo(() => {
-    const list = carts && carts.length > 0 ? carts : [
-      { id: "CRT-01", name: "Service Cart 01", floor: 1, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 100 },
-      { id: "CRT-02", name: "Service Cart 02", floor: 1, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 95 },
-      { id: "CRT-03", name: "Service Cart 03", floor: 2, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 90 },
-    ];
+    // Build choices only from the hotel's actual registered carts.
+    // No hard-coded CRT-01/CRT-02/CRT-03 fallback is ever used.
+    const list = carts ?? [];
 
     const norm = (id?: string) => (id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 
@@ -1216,11 +1214,8 @@ function RequestActivityPage({
 
   const handleOpenAssignCart = (req: OperationalRequest) => {
     setAssignCartTarget(req);
-    const list = carts && carts.length > 0 ? carts : [
-      { id: "CRT-01", name: "Service Cart 01", floor: 1, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 100 },
-      { id: "CRT-02", name: "Service Cart 02", floor: 1, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 95 },
-      { id: "CRT-03", name: "Service Cart 03", floor: 2, status: "Active" as const, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch", battery: 90 },
-    ];
+    // Build choices only from the hotel's actual registered carts.
+    const list = carts ?? [];
     const norm = (id?: string) => (id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
     const available = list.filter((c) => {
       if (c.occupancy === "OCCUPIED") return req.cartId === c.id || norm(req.cartId) === norm(c.id);
@@ -1546,85 +1541,97 @@ function RequestActivityPage({
               </div>
 
               {/* Form sending the 3 fields: Floor, Room, Task Type (plus selected Cart) to /packcheck/request */}
-              <form onSubmit={handleConfirmAssignCart} className="space-y-4">
-                <Field label="Select Cart">
-                  <select
-                    value={selectedCartId}
-                    onChange={(e) => setSelectedCartId(e.target.value)}
-                    className={selectClassName()}
-                    required
-                  >
-                    <option value="">-- Choose an Available Cart --</option>
-                    {availableCartsList.length === 0 ? (
-                      <option disabled value="">No unoccupied carts available</option>
-                    ) : (
-                      availableCartsList.map((c) => (
+              {availableCartsList.length === 0 ? (
+                <div className="p-5 border" style={{ borderColor: "var(--lux-gold-border)", backgroundColor: "var(--lux-gold-bg)" }}>
+                  <div className="flex items-start gap-3">
+                    <Truck className="h-5 w-5 mt-0.5 shrink-0" style={{ color: "var(--lux-gold)" }} strokeWidth={1.5} />
+                    <div>
+                      <p className="text-sm font-medium mb-1" style={{ color: "var(--lux-text-primary)" }}>
+                        No carts registered for this hotel
+                      </p>
+                      <p className="text-xs leading-relaxed" style={{ color: "var(--lux-text-muted)" }}>
+                        This hotel has no registered carts in its fleet, so no cart can be dispatched to this request. Register a cart in Fleet Operations before dispatching.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleConfirmAssignCart} className="space-y-4">
+                  <Field label="Select Cart">
+                    <select
+                      value={selectedCartId}
+                      onChange={(e) => setSelectedCartId(e.target.value)}
+                      className={selectClassName()}
+                      required
+                    >
+                      <option value="">-- Choose an Available Cart --</option>
+                      {availableCartsList.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name || c.id} (Floor {c.floor ?? 1}) - Available ({c.battery}% battery)
                         </option>
-                      ))
-                    )}
-                  </select>
-                </Field>
+                      ))}
+                    </select>
+                  </Field>
 
-                <Field label="Target Floor">
-                  <input
-                    type="number"
-                    value={assignFloor}
-                    onChange={(e) => setAssignFloor(e.target.value)}
-                    className={inputClassName()}
-                    placeholder="Floor number"
-                    required
-                  />
-                </Field>
+                  <Field label="Target Floor">
+                    <input
+                      type="number"
+                      value={assignFloor}
+                      onChange={(e) => setAssignFloor(e.target.value)}
+                      className={inputClassName()}
+                      placeholder="Floor number"
+                      required
+                    />
+                  </Field>
 
-                <Field label="Target Room">
-                  <input
-                    type="text"
-                    value={assignRoom}
-                    onChange={(e) => setAssignRoom(e.target.value)}
-                    className={inputClassName()}
-                    placeholder="e.g. 101 or room101"
-                    required
-                  />
-                </Field>
+                  <Field label="Target Room">
+                    <input
+                      type="text"
+                      value={assignRoom}
+                      onChange={(e) => setAssignRoom(e.target.value)}
+                      className={inputClassName()}
+                      placeholder="e.g. 101 or room101"
+                      required
+                    />
+                  </Field>
 
-                <Field label="Task Type">
-                  <select
-                    value={assignTaskType}
-                    onChange={(e) => setAssignTaskType(e.target.value)}
-                    className={selectClassName()}
-                  >
-                    <option value="CHECK_IN">Check In</option>
-                    <option value="CHECK_OUT">Check Out</option>
-                  </select>
-                </Field>
+                  <Field label="Task Type">
+                    <select
+                      value={assignTaskType}
+                      onChange={(e) => setAssignTaskType(e.target.value)}
+                      className={selectClassName()}
+                    >
+                      <option value="CHECK_IN">Check In</option>
+                      <option value="CHECK_OUT">Check Out</option>
+                    </select>
+                  </Field>
 
-                <div className="flex justify-end gap-3 pt-4 border-t" style={{ borderColor: "var(--lux-border)" }}>
-                  <button
-                    type="button"
-                    onClick={() => setAssignCartTarget(null)}
-                    className="lux-action-btn cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!selectedCartId || !assignFloor.trim() || !assignRoom.trim() || isAssigning}
-                    className="lux-action-btn disabled:opacity-50 cursor-pointer"
-                    style={{ backgroundColor: "var(--lux-gold)", color: "var(--lux-bg)", borderColor: "var(--lux-gold)" }}
-                  >
-                    {isAssigning ? (
-                      "Sending..."
-                    ) : (
-                      <>
-                        <Send className="h-3.5 w-3.5" strokeWidth={2} />
-                        Send Request
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
+                  <div className="flex justify-end gap-3 pt-4 border-t" style={{ borderColor: "var(--lux-border)" }}>
+                    <button
+                      type="button"
+                      onClick={() => setAssignCartTarget(null)}
+                      className="lux-action-btn cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!selectedCartId || !assignFloor.trim() || !assignRoom.trim() || isAssigning}
+                      className="lux-action-btn disabled:opacity-50 cursor-pointer"
+                      style={{ backgroundColor: "var(--lux-gold)", color: "var(--lux-bg)", borderColor: "var(--lux-gold)" }}
+                    >
+                      {isAssigning ? (
+                        "Sending..."
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5" strokeWidth={2} />
+                          Send Request
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
             </motion.div>
           </motion.div>
         )}
