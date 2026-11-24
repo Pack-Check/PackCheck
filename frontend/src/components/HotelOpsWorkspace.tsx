@@ -1541,7 +1541,7 @@ function RequestActivityPage({
               </div>
 
               {/* Form sending the 3 fields: Floor, Room, Task Type (plus selected Cart) to /packcheck/request */}
-              {availableCartsList.length === 0 ? (
+              {carts.length === 0 ? (
                 <div className="p-5 border" style={{ borderColor: "var(--lux-gold-border)", backgroundColor: "var(--lux-gold-bg)" }}>
                   <div className="flex items-start gap-3">
                     <Truck className="h-5 w-5 mt-0.5 shrink-0" style={{ color: "var(--lux-gold)" }} strokeWidth={1.5} />
@@ -1550,7 +1550,21 @@ function RequestActivityPage({
                         No carts registered for this hotel
                       </p>
                       <p className="text-xs leading-relaxed" style={{ color: "var(--lux-text-muted)" }}>
-                        This hotel has no registered carts in its fleet, so no cart can be dispatched to this request. Register a cart in Fleet Operations before dispatching.
+                        Register a cart in Fleet Operations before dispatching.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : availableCartsList.length === 0 ? (
+                <div className="p-5 border" style={{ borderColor: "var(--lux-gold-border)", backgroundColor: "var(--lux-gold-bg)" }}>
+                  <div className="flex items-start gap-3">
+                    <Truck className="h-5 w-5 mt-0.5 shrink-0" style={{ color: "var(--lux-gold)" }} strokeWidth={1.5} />
+                    <div>
+                      <p className="text-sm font-medium mb-1" style={{ color: "var(--lux-text-primary)" }}>
+                        No carts available for dispatch
+                      </p>
+                      <p className="text-xs leading-relaxed" style={{ color: "var(--lux-text-muted)" }}>
+                        All registered carts are currently occupied, in maintenance, or already assigned. Wait for a cart to become available or update the fleet.
                       </p>
                     </div>
                   </div>

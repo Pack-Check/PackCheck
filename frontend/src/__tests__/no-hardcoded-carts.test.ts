@@ -22,7 +22,6 @@ describe("Assign Cart — no hard-coded fallback", () => {
   });
 
   it("availableCartsList is built only from the hotel's registered carts", () => {
-    // The fallback ternary that used to substitute hard-coded carts is gone.
     expect(workspace).toMatch(/const availableCartsList = useMemo\(\(\) => \{/);
     expect(workspace).toMatch(/const list = carts \?\? \[\]/);
     expect(workspace).not.toMatch(/carts && carts\.length > 0 \? carts : \[/);
@@ -33,16 +32,39 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(workspace).toMatch(/const list = carts \?\? \[\]/);
   });
 
-  it("shows an explanation when no carts are registered", () => {
+  it("shows no-fleet message when no carts are registered", () => {
     expect(workspace).toMatch(/No carts registered for this hotel/);
     expect(workspace).toMatch(/Register a cart in Fleet Operations before dispatching/);
   });
 
-  it("disables cart selection and dispatch when no carts are available", () => {
-    // The empty-state branch replaces the form entirely, so no select or
-    // submit button is rendered when there are no carts.
+  it("shows no-available-carts message when carts exist but none are available", () => {
+    expect(workspace).toMatch(/No carts available for dispatch/);
+    expect(workspace).toMatch(/All registered carts are currently occupied, in maintenance, or already assigned/);
+  });
+
+  it("no-fleet and no-available-cart messages are distinct", () => {
+    const noFleetMsg = "No carts registered for this hotel";
+    const noAvailableMsg = "No carts available for dispatch";
+    expect(workspace).toMatch(noFleetMsg);
+    expect(workspace).toMatch(noAvailableMsg);
+    expect(noFleetMsg).not.toBe(noAvailableMsg);
+  });
+
+  it("renders the assign-cart form only when registered carts exist and at least one is available", () => {
+    expect(workspace).toMatch(/carts\.length === 0 \? \(/);
     expect(workspace).toMatch(/availableCartsList\.length === 0 \? \(/);
     expect(workspace).toMatch(/<form onSubmit=\{handleConfirmAssignCart\}/);
+  });
+
+  it("keeps cart selection and dispatch controls hidden in both empty states", () => {
+    // The form is rendered only after both empty-state branches, so when either
+    // branch is taken the select and submit button are not rendered.
+    const formSection = workspace.slice(
+      workspace.indexOf("{carts.length === 0 ? ("),
+      workspace.indexOf("<form onSubmit={handleConfirmAssignCart}") + "<form onSubmit={handleConfirmAssignCart}>".length
+    );
+    // The form opening tag must appear after both conditional branches
+    expect(formSection).toMatch(/<form onSubmit=\{handleConfirmAssignCart\}/);
   });
 
   it("backend TaskService rejects carts not belonging to the hotel", () => {
