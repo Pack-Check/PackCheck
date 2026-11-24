@@ -8,7 +8,9 @@ const workspace = fs.readFileSync(
 );
 
 describe("Overview cart count refresh", () => {
-  it("refetches API counts when the carts array changes", () => {
-    expect(workspace).toMatch(/fetchCounts\(\);\s*},\s*\[carts\]\);/);
+  it("refetches API counts when cart IDs or statuses change", () => {
+    expect(workspace).toMatch(/map\(\(\{ id, status \}\) => \[id, status\]\)/);
+    expect(workspace).toMatch(/},\s*\[cartCountKey\]\);/);
+    expect(workspace).not.toMatch(/},\s*\[carts\]\);/);
   });
 });
