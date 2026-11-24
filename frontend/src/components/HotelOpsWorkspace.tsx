@@ -254,6 +254,11 @@ function Pagination({
 /* ─── Overview Page — Premium Command Center ─── */
 function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig: HotelConfig; carts: Cart[]; requests: OperationalRequest[]; userName: string }) {
   const [apiCounts, setApiCounts] = useState<{ activeCarts: number; maintenanceCarts: number } | null>(null);
+  const cartCountKey = JSON.stringify(
+    carts
+      .map(({ id, status }) => [id, status])
+      .sort(([idA], [idB]) => idA.localeCompare(idB))
+  );
 
   useEffect(() => {
     const fetchCounts = async () => {
@@ -271,7 +276,7 @@ function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig:
       }
     };
     fetchCounts();
-  }, [carts.length]);
+  }, [cartCountKey]);
 
   const availableCarts = carts.filter((cart) => cart.occupancy === "AVAILABLE" && cart.status === "Active").length;
   const occupiedCarts = carts.filter((cart) => cart.occupancy === "OCCUPIED").length;
