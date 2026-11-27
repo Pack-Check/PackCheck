@@ -24,8 +24,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Validates that TaskService enforces cart ownership per hotel and never
- * dispatches hard-coded / foreign cart identifiers.
+ * Validates that TaskService enforces cart ownership per hotel and prevents
+ * dispatching carts that are not registered to the requesting hotel.
  */
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTest {
@@ -131,27 +131,29 @@ class TaskServiceTest {
     }
 
     @Test
-    void rejectsCartFromDifferentHotelEvenIfSameId() {
+    void rejectsCartNotRegisteredToRequestingHotel() {
         TaskService service = taskService();
-        Hotel hotelA = hotel(1L);
-        Hotel hotelB = hotel(2L);
+        Hotel requestingHotel = hotel(1L);
+        Hotel registeredHotel = hotel(2L);
+        Cart cartRegisteredToAnotherHotel = cart("CRT-10", registeredHotel.getHotelId());
 
-        // CRT-10 exists, but belongs to hotel 2 — not hotel 1.
-        when(cartRepository.findByCartIdAndHotelHotelId("CRT-10", 1L))
+        when(cartRepository.findByCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId()))
                 .thenReturn(Optional.empty());
 
         TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
 
         IllegalArgumentException ex = assertThrows(
                 IllegalArgumentException.class,
-                () -> service.sendTaskRequest(req, hotelA)
+                () -> service.sendTaskRequest(req, requestingHotel)
         );
 
         assertEquals("Cart not found for this hotel.", ex.getMessage());
+        verify(cartRepository).findByCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId());
         verify(mqttService, times(0)).publishTaskRequest(
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.any());
+        assertEquals(registeredHotel.getHotelId(), cartRegisteredToAnotherHotel.getHotel().getHotelId());
     }
 }
