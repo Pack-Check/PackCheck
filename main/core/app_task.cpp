@@ -5,6 +5,9 @@
 #include "core/app_task.h"
 #include "drivers/buttons.h"
 #include "drivers/buzzer.h"
+#include "drivers/i2c_bus.h"
+#include "services/motion.h"
+#include "core/clock.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -16,19 +19,19 @@ static const char* TAG = "app";
 namespace {
 
 constexpr uint32_t    TICK_MS     = 10;
-constexpr uint32_t    STACK_BYTES = 4096;
+constexpr uint32_t    STACK_BYTES = 6144;   // float logging needs headroom
 constexpr UBaseType_t PRIORITY    = 5;    // above heartbeat, below Wi-Fi internals
 constexpr BaseType_t  CORE        = 1;    // core 0 is left for networking
 
 // ---------------------------------------------------------
-// SECTION: STEP 2 TEST MAPPING (temporary)
+// SECTION: TEST MAPPING (temporary, Steps 2-3)
 // Lets you check every button and every buzzer pattern.
 // Replaced by the real task/page logic in Step 4.
 //   ACCEPT            click      -> start/stop task alert
 //   DISPLAY_WAKE      click      -> confirm beep
 //                     long press -> DIAG: buzzer pin held HIGH until release
 //   WIFI_SETUP        click      -> error beep
-//   CALIBRATION       click      -> confirm beep
+//   CALIBRATION       click      -> motion debug log ON/OFF (5x per second)
 //   CALIBRATION_PAGE  long press -> confirm beep (hold 2 s)
 //                     click      -> error beep  (too short)
 // ---------------------------------------------------------
@@ -68,7 +71,10 @@ void handle_button(const buttons::Event& ev)
             break;
 
         case Id::Calibration:
-            if (ev.type == Type::Click) buzzer::play(Pattern::Confirm);
+            if (ev.type == Type::Click) {
+                motion::set_verbose(!motion::verbose());
+                ESP_LOGI(TAG, "Motion debug log %s", motion::verbose() ? "ON" : "OFF");
+            }
             break;
 
         case Id::WifiSetup:
@@ -88,6 +94,8 @@ void handle_button(const buttons::Event& ev)
 // ---------------------------------------------------------
 // SECTION: Main loop
 // ---------------------------------------------------------
+uint32_t s_move_start_ms = 0;
+
 void app_loop(void*)
 {
     esp_task_wdt_add(nullptr);
@@ -100,7 +108,21 @@ void app_loop(void*)
         buttons::update();
         buzzer::update();
 
-        // 2. Events
+        // 2. Services
+        switch (motion::update()) {
+            case motion::Change::StartedMoving:
+                s_move_start_ms = clock_ms::now();
+                ESP_LOGI(TAG, ">>> CART MOVING");
+                break;
+            case motion::Change::Stopped:
+                ESP_LOGI(TAG, ">>> CART STATIONARY (moved for %lu ms incl. 3 s stop delay)",
+                         (unsigned long)(clock_ms::now() - s_move_start_ms));
+                break;
+            default:
+                break;
+        }
+
+        // 3. Events
         buttons::Event ev;
         while (buttons::next_event(ev)) {
             handle_button(ev);
@@ -119,8 +141,16 @@ bool start()
     bool ok = true;
     ok &= buttons::init();
     ok &= buzzer::init();
+
+    // I2C bus + sensors. Failures are logged; the cart keeps running.
+    if (i2c_bus::init()) {
+        i2c_bus::scan_and_log();
+        ok &= motion::init();
+    } else {
+        ok = false;
+    }
     if (!ok) {
-        ESP_LOGE(TAG, "Driver init failed");
+        ESP_LOGE(TAG, "Some drivers failed to start (see errors above)");
         // Continue anyway: a broken button must not stop the cart.
     }
 

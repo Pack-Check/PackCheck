@@ -1,0 +1,39 @@
+/* =========================================================
+ * Module  : motion (service)
+ * Purpose : Decides MOVING / STATIONARY from MPU6050 data.
+ * Inputs  : mpu6050 samples at 50 Hz
+ * Outputs : state() and a Change on each transition
+ *           (StartedMoving is the future BLE scan trigger).
+ * Method  : 1. track gravity per axis (slow filter, ~1 s)
+ *           2. subtract it -> real movement, any direction
+ *           3. add gyro rotation (turning the cart)
+ *           4. smooth, then hysteresis:
+ *              MOVING after 300 ms above ON threshold,
+ *              STATIONARY after 3 s below OFF threshold.
+ * Why     : v1 compared |a| sample-to-sample, which hides gentle
+ *           horizontal pushes (4-6 s delay). Field-tune the
+ *           thresholds in motion.cpp using debug output.
+ * ========================================================= */
+#pragma once
+
+namespace motion {
+
+enum class State  { Unknown, Stationary, Moving };
+enum class Change { None, StartedMoving, Stopped };
+
+struct Debug {
+    float acc_energy;    // m/s^2, smoothed dynamic acceleration
+    float gyro_energy;   // deg/s, smoothed rotation rate
+};
+
+bool init();           // starts the MPU; false if sensor missing
+Change update();       // call every ~10 ms; samples at 50 Hz internally
+State state();
+Debug debug();
+
+void set_verbose(bool on);   // log energies 5x per second (tuning)
+bool verbose();
+
+const char* name(State s);
+
+} // namespace motion
