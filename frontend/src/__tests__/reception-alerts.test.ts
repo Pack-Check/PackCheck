@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import type { OperationalRequest } from "../lib/mockDb";
+import { parseRoyalRitisHotelRequests, type HotelFloorsMap } from "../lib/hotelData";
 import {
   findChangedPendingGuestRequests,
   getRoomMuteKey,
@@ -160,7 +161,122 @@ describe("Issue #11 — Single alert path in AuthContext and HotelOpsWorkspace",
     const ctx = read(src("context", "AuthContext.tsx"));
     expect(ctx).toMatch(/const createSnapshotHandler = \(\) => \{/);
     expect(ctx).toMatch(/let hasLoadedInitial = false;/);
-    expect(ctx).toMatch(/findChangedPendingGuestRequests\(/);
+    expect(ctx).toMatch(/if \(!data \|\| typeof data !== "object"\) \{\s*hasLoadedInitial = true;\s*return;\s*\}/);
+    expect(ctx).toMatch(/if \(!hasLoadedInitial\) \{\s*hasLoadedInitial = true;[\s\S]*?return;\s*\}/);
+    expect(ctx).toMatch(/findChangedPendingGuestRequests\(\s*synced,\s*prev,\s*clearingRoomsRef\.current\s*\)/);
+    expect(ctx).toMatch(/primaryRef,\s*createSnapshotHandler\(\)/);
+    expect(ctx).toMatch(/compactRef,\s*createSnapshotHandler\(\)/);
     expect(ctx).not.toMatch(/initialLoadsCount/);
+  });
+});
+
+describe("Issue #11 — Initial Firebase snapshot baseline regression", () => {
+  function createTestSnapshotPipeline(initialRequests: OperationalRequest[] = []) {
+    let storedRequests = initialRequests;
+    const dispatched: OperationalRequest[] = [];
+
+    const createHandler = () => {
+      let hasLoadedInitial = false;
+
+      return (data: HotelFloorsMap | null) => {
+        if (!data || typeof data !== "object") {
+          hasLoadedInitial = true;
+          return;
+        }
+
+        const prev = storedRequests;
+        const synced = parseRoyalRitisHotelRequests(data, prev);
+        storedRequests = synced;
+
+        if (!hasLoadedInitial) {
+          hasLoadedInitial = true;
+          return;
+        }
+
+        const changed = findChangedPendingGuestRequests(synced, prev, undefined);
+        for (const req of changed) {
+          dispatched.push(req);
+        }
+      };
+    };
+
+    return {
+      createHandler,
+      getStoredRequests: () => storedRequests,
+      dispatched,
+    };
+  }
+
+  it("alerts when an empty initial snapshot is followed by a populated snapshot", () => {
+    const request = makeRequest({
+      id: "RR-1-101",
+      reqFloor: 1,
+      floor: 1,
+      reqRoom: "room101",
+      title: "Checkout Only",
+      miniBar: "no",
+    });
+    expect(findChangedPendingGuestRequests([request], [], undefined)).toEqual([request]);
+
+    // Empty object initial snapshot [] -> populated snapshot [request]
+    const emptyObjectPipeline = createTestSnapshotPipeline([]);
+    const handlerA = emptyObjectPipeline.createHandler();
+    handlerA({});
+    expect(emptyObjectPipeline.getStoredRequests()).toEqual([]);
+    expect(emptyObjectPipeline.dispatched).toEqual([]);
+
+    handlerA({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(emptyObjectPipeline.dispatched).toHaveLength(1);
+    expect(emptyObjectPipeline.dispatched[0]?.id).toBe("RR-1-101");
+
+    // Null initial snapshot -> populated snapshot [request]
+    const nullInitialPipeline = createTestSnapshotPipeline([]);
+    const handlerB = nullInitialPipeline.createHandler();
+    handlerB(null);
+    expect(nullInitialPipeline.dispatched).toEqual([]);
+
+    handlerB({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(nullInitialPipeline.dispatched).toHaveLength(1);
+    expect(nullInitialPipeline.dispatched[0]?.id).toBe("RR-1-101");
+  });
+
+  it("treats a populated first snapshot as baseline and does not alert on repeated identical snapshots", () => {
+    const populatedSnapshot: HotelFloorsMap = {
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    };
+
+    const pipeline = createTestSnapshotPipeline([]);
+    const primaryHandler = pipeline.createHandler();
+    const compactHandler = pipeline.createHandler();
+
+    // Populated baseline on primary and compact listeners must not alert
+    primaryHandler(populatedSnapshot);
+    compactHandler(populatedSnapshot);
+    expect(pipeline.getStoredRequests()).toHaveLength(1);
+    expect(pipeline.dispatched).toEqual([]);
+
+    // Repeated identical snapshots must not dispatch alerts
+    primaryHandler(populatedSnapshot);
+    compactHandler(populatedSnapshot);
+    expect(pipeline.dispatched).toEqual([]);
+
+    // Meaningful update after baseline alerts once
+    primaryHandler({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout & Cart Assistance", MiniBar: "no" },
+      },
+    });
+    expect(pipeline.dispatched).toHaveLength(1);
+    expect(pipeline.dispatched[0]?.title).toBe("Checkout & Cart Assistance");
   });
 });

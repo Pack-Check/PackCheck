@@ -171,33 +171,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       return (snapshot: DataSnapshot) => {
         const data = snapshot.val();
-        if (data && typeof data === "object") {
-          const prev = getRequests();
-          const synced = parseRoyalRitisHotelRequests(data, prev);
-          saveRequests(synced);
-          setRequestsState(synced);
+        if (!data || typeof data !== "object") {
+          hasLoadedInitial = true;
+          return;
+        }
 
-          // If a new write happens in Firebase after the initial subscription load
-          if (hasLoadedInitial) {
-            const changedRequests = findChangedPendingGuestRequests(
-              synced,
-              prev,
-              clearingRoomsRef.current
+        const prev = getRequests();
+        const synced = parseRoyalRitisHotelRequests(data, prev);
+        saveRequests(synced);
+        setRequestsState(synced);
+
+        if (!hasLoadedInitial) {
+          hasLoadedInitial = true;
+          // Synchronize state, but do not inspect or dispatch changed requests.
+          return;
+        }
+
+        const changedRequests = findChangedPendingGuestRequests(
+          synced,
+          prev,
+          clearingRoomsRef.current
+        );
+
+        // ONLY notify if an actual new/updated pending request was found!
+        // NEVER fall back to old, cleared, or completed requests!
+        for (const changedReq of changedRequests) {
+          setLatestFirebaseNotification({ ...changedReq });
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
             );
-
-            // ONLY notify if an actual new/updated pending request was found!
-            // NEVER fall back to old, cleared, or completed requests!
-            for (const changedReq of changedRequests) {
-              setLatestFirebaseNotification({ ...changedReq });
-              if (typeof window !== "undefined") {
-                window.dispatchEvent(
-                  new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
-                );
-              }
-            }
           }
         }
-        hasLoadedInitial = true;
       };
     };
 
