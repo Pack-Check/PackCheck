@@ -1,6 +1,9 @@
 /* =========================================================
  * Module  : heartbeat
- * Purpose : 1 s alive message + watchdog feed.
+ * Purpose : 10 s alive message (diagnostics only).
+ * Notes   : Does NOT feed the watchdog any more; the app task
+ *           does that every 10 ms. A 10 s heartbeat feeding a
+ *           10 s watchdog would trip it.
  * ========================================================= */
 #include "core/heartbeat.h"
 #include "core/system_info.h"
@@ -9,31 +12,25 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_task_wdt.h"
 
 static const char* TAG = "heartbeat";
 
 namespace {
 
-constexpr uint32_t PERIOD_MS   = 1000;
+constexpr uint32_t PERIOD_MS   = 10000;   // every 10 s (was 1 s in Step 1)
 constexpr uint32_t STACK_BYTES = 3072;
 constexpr UBaseType_t PRIORITY = 1;     // lowest useful priority
 
 // ---------------------------------------------------------
 // SECTION: Task body
-// Handles: log line every second, watchdog feed
+// Handles: log line every 10 s
 // ---------------------------------------------------------
 void heartbeat_task(void*)
 {
-    // Watch this task: if it stops feeding for 10 s, the chip reboots.
-    esp_task_wdt_add(nullptr);
-
     TickType_t last_wake = xTaskGetTickCount();
     uint32_t beat = 0;
 
     for (;;) {
-        esp_task_wdt_reset();
-
         uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
         ESP_LOGI(TAG, "#%lu up %lus | RAM %u KB (min %u KB) | PSRAM %u KB",
                  (unsigned long)++beat,

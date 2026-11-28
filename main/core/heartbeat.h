@@ -1,9 +1,8 @@
 /* =========================================================
  * Module  : heartbeat
  * Purpose : Proves the system is alive. Logs uptime and memory
- *           every second and feeds the task watchdog.
- * Notes   : Temporary for Step 1. Later replaced by the app
- *           task's own watchdog feed and periodic diagnostics.
+ *           every 10 s.
+ * Notes   : Later replaced by periodic MQTT diagnostics.
  * ========================================================= */
 #pragma once
 

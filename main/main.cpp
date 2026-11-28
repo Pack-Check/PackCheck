@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 1 - skeleton (storage, banner, watchdog, heartbeat)
+ * Step    : 2 - + buttons, buzzer, app task
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.
@@ -15,6 +15,7 @@
 #include "board/board_pins.h"
 #include "core/system_info.h"
 #include "core/heartbeat.h"
+#include "core/app_task.h"
 
 static const char* TAG = "main";
 
@@ -61,6 +62,10 @@ extern "C" void app_main(void)
 
     if (!heartbeat::start()) {
         ESP_LOGE(TAG, "Startup failed: heartbeat");
+    }
+
+    if (!app_task::start()) {
+        ESP_LOGE(TAG, "Startup failed: app task");
     }
 
     confirm_firmware_ok();

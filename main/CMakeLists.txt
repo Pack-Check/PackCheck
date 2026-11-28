@@ -3,7 +3,7 @@
 # New folders are added to SRC_DIRS as the layers are built.
 # =========================================================
 idf_component_register(
-    SRC_DIRS     "." "core"
+    SRC_DIRS     "." "core" "drivers"
     INCLUDE_DIRS "."
     REQUIRES     nvs_flash
                  esp_system
