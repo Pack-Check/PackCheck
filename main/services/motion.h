@@ -31,6 +31,10 @@ Change update();       // call every ~10 ms; samples at 50 Hz internally
 State state();
 Debug debug();
 
+// Tilt of the board from tracked gravity (degrees), same formula as v1.
+// Returns false until the sensor has data.
+bool tilt(float& pitch_deg, float& roll_deg);
+
 void set_verbose(bool on);   // log energies 5x per second (tuning)
 bool verbose();
 

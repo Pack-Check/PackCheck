@@ -22,6 +22,9 @@ bool init();
 // Add a 7-bit device. Returns nullptr on failure.
 i2c_master_dev_handle_t add_device(uint8_t address);
 
+// Remove a device handle (e.g. after a sensor changes address).
+void remove_device(i2c_master_dev_handle_t dev);
+
 // True if a device ACKs at this address.
 bool probe(uint8_t address);
 
@@ -30,6 +33,7 @@ void scan_and_log();
 
 // Register helpers (timeouts handled inside).
 esp_err_t write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t value);
+esp_err_t write_bytes(i2c_master_dev_handle_t dev, const uint8_t* data, size_t len);
 esp_err_t read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t* out, size_t len);
 
 } // namespace i2c_bus

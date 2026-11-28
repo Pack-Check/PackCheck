@@ -228,6 +228,16 @@ Change update()
     return change;
 }
 
+bool tilt(float& pitch_deg, float& roll_deg)
+{
+    if (!s_sensor_ok || !s_filters_ready) return false;
+    constexpr float RAD2DEG = 57.29578f;
+    float gx = s_grav[0], gy = s_grav[1], gz = s_grav[2];
+    roll_deg  = atan2f(gy, gz) * RAD2DEG;
+    pitch_deg = atan2f(-gx, sqrtf(gy * gy + gz * gz)) * RAD2DEG;
+    return true;
+}
+
 State state()        { return s_state; }
 Debug debug()        { return { s_acc_energy, s_gyro_energy }; }
 void set_verbose(bool on) { s_verbose = on; }

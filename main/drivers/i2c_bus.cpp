@@ -97,6 +97,11 @@ i2c_master_dev_handle_t add_device(uint8_t address)
     return h;
 }
 
+void remove_device(i2c_master_dev_handle_t dev)
+{
+    if (dev) i2c_master_bus_rm_device(dev);
+}
+
 bool probe(uint8_t address)
 {
     return s_bus && i2c_master_probe(s_bus, address, TIMEOUT_MS) == ESP_OK;
@@ -130,6 +135,12 @@ esp_err_t write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t value)
     if (!dev) return ESP_ERR_INVALID_STATE;
     uint8_t buf[2] = { reg, value };
     return i2c_master_transmit(dev, buf, sizeof(buf), TIMEOUT_MS);
+}
+
+esp_err_t write_bytes(i2c_master_dev_handle_t dev, const uint8_t* data, size_t len)
+{
+    if (!dev) return ESP_ERR_INVALID_STATE;
+    return i2c_master_transmit(dev, data, len, TIMEOUT_MS);
 }
 
 esp_err_t read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t* out, size_t len)
