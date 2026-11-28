@@ -27,17 +27,8 @@ public class CartService {
     @Transactional
     public CartResponse addCart(String cartId, Hotel hotel) {
 
-        if (cartId == null) {
-            throw new IllegalArgumentException("Cart ID must not be empty.");
-        }
-
+        String canonicalCartId = canonicalizeCartId(cartId);
         String normalizedCartId = cartId.trim();
-
-        if (normalizedCartId.isEmpty()) {
-            throw new IllegalArgumentException("Cart ID must not be empty.");
-        }
-
-        String canonicalCartId = normalizedCartId.toUpperCase(Locale.ROOT);
 
         if (cartRepository.existsByCanonicalCartId(canonicalCartId)) {
 
@@ -92,7 +83,10 @@ public class CartService {
     public void removeCart(String cartId, Long hotelId) {
 
         Cart cart = cartRepository
-                .findByCartIdAndHotelHotelId(cartId, hotelId)
+                .findByCanonicalCartIdAndHotelHotelId(
+                        canonicalizeCartId(cartId),
+                        hotelId
+                )
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Cart not found for this hotel."
@@ -127,7 +121,10 @@ public class CartService {
             CartMode mode) {
 
         Cart cart = cartRepository
-                .findByCartIdAndHotelHotelId(cartId, hotelId)
+                .findByCanonicalCartIdAndHotelHotelId(
+                        canonicalizeCartId(cartId),
+                        hotelId
+                )
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Cart not found for this hotel."
@@ -138,9 +135,18 @@ public class CartService {
         cartRepository.save(cart);
 
         mqttService.publishModeUpdate(
-                cartId,
+                cart.getCartId(),
                 mode
         );
+
+    }
+
+    private String canonicalizeCartId(String cartId) {
+        if (cartId == null || cartId.isBlank()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+
+        return cartId.trim().toUpperCase(Locale.ROOT);
     }
 
 }

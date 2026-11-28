@@ -80,6 +80,9 @@ describe("Assign Cart — no hard-coded fallback", () => {
   it("Firebase cart discovery admits only backend-registered carts", () => {
     expect(authContext).toMatch(/let registeredCarts:/);
     expect(authContext).toMatch(/if \(!registeredIds\.has\(norm\)\) return;/);
+    expect(authContext).toMatch(/let latestCartStatusSnapshot: Record<string, unknown> = \{\}/);
+    expect(authContext).toMatch(/latestCartStatusSnapshot = isRecord\(data\) \? data : \{\};\s*refreshLiveCartStatuses\(\)/);
+    expect(authContext).toMatch(/registeredCartsLoaded = true;\s*refreshLiveCartStatuses\(\)/);
     expect(authContext).toMatch(/const abortController = new AbortController\(\)/);
     expect(authContext).toMatch(/signal: abortController\.signal/);
     expect(authContext).toMatch(/activeSession = false/);

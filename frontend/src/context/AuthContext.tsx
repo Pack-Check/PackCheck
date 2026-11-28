@@ -262,6 +262,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let activeSession = true;
     const abortController = new AbortController();
     let registeredCarts: Array<{ cartId: string; mode?: string }> = [];
+    let registeredCartsLoaded = false;
+    let latestCartStatusSnapshot: Record<string, unknown> = {};
     const liveStatusByCart = new Map<string, Record<string, unknown>>();
     const normalizeCartId = (value?: string) =>
       (value || "").trim().toUpperCase();
@@ -324,6 +326,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
+    const refreshLiveCartStatuses = () => {
+      if (!registeredCartsLoaded) return;
+
+      const registeredIds = new Set(
+        registeredCarts.map((cart) => normalizeCartId(cart.cartId))
+      );
+      liveStatusByCart.clear();
+
+      const idleCartNorms = new Set<string>();
+      Object.entries(latestCartStatusSnapshot).forEach(([cartKey, rawVal]) => {
+        if (!isRecord(rawVal)) return;
+        const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
+        const norm = normalizeCartId(cartId);
+        if (!registeredIds.has(norm)) return;
+
+        liveStatusByCart.set(norm, rawVal);
+        if (rawVal.taskStatus === "IDLE") idleCartNorms.add(norm);
+      });
+
+      if (idleCartNorms.size > 0) {
+        const currentReqs = getRequests();
+        const hasActive = currentReqs.some((r) => {
+          const rNorm = normalizeCartId(r.cartId);
+          return rNorm && idleCartNorms.has(rNorm) && r.status === "Pending";
+        });
+        if (hasActive) {
+          const updatedReqs = currentReqs.map((r) => {
+            const rNorm = normalizeCartId(r.cartId);
+            if (rNorm && idleCartNorms.has(rNorm) && r.status === "Pending") {
+              return { ...r, status: "Completed" as const, actionState: "Completed" as const };
+            }
+            return r;
+          });
+          saveRequests(updatedReqs);
+          setRequestsState(updatedReqs);
+        }
+      }
+    };
+
     reconcileRegisteredCarts();
 
     // Direct RTDB subscription; only registered carts are admitted into state.
@@ -331,45 +372,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const allCartsListener = onValue(
       allCartsRef,
       (snapshot) => {
+        if (!activeSession) return;
         const data = snapshot.val();
-        if (isRecord(data)) {
-          const registeredIds = new Set(
-            registeredCarts.map((cart) => normalizeCartId(cart.cartId))
-          );
-          liveStatusByCart.clear();
-
-          const idleCartNorms = new Set<string>();
-          Object.entries(data).forEach(([cartKey, rawVal]) => {
-            if (!isRecord(rawVal)) return;
-            const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
-            const norm = normalizeCartId(cartId);
-            if (!registeredIds.has(norm)) return;
-
-            liveStatusByCart.set(norm, rawVal);
-            if (rawVal.taskStatus === "IDLE") idleCartNorms.add(norm);
-          });
-
-          if (idleCartNorms.size > 0) {
-            const currentReqs = getRequests();
-            const hasActive = currentReqs.some((r) => {
-              const rNorm = normalizeCartId(r.cartId);
-              return rNorm && idleCartNorms.has(rNorm) && r.status === "Pending";
-            });
-            if (hasActive) {
-              const updatedReqs = currentReqs.map((r) => {
-                const rNorm = normalizeCartId(r.cartId);
-                if (rNorm && idleCartNorms.has(rNorm) && r.status === "Pending") {
-                  return { ...r, status: "Completed" as const, actionState: "Completed" as const };
-                }
-                return r;
-              });
-              saveRequests(updatedReqs);
-              setRequestsState(updatedReqs);
-            }
-          }
-
-          reconcileRegisteredCarts();
-        }
+        latestCartStatusSnapshot = isRecord(data) ? data : {};
+        refreshLiveCartStatuses();
+        reconcileRegisteredCarts();
       },
       (error) => {
         console.warn("RTDB cartStatus subscription error:", error);
@@ -390,13 +397,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           registeredCarts = Array.isArray(apiCarts)
             ? apiCarts.filter(isBackendCart)
             : [];
+          registeredCartsLoaded = true;
+          refreshLiveCartStatuses();
           reconcileRegisteredCarts();
         })
         .catch(() => {
           if (!activeSession) return;
           registeredCarts = [];
+          registeredCartsLoaded = true;
+          refreshLiveCartStatuses();
           reconcileRegisteredCarts();
         });
+    } else {
+      registeredCartsLoaded = true;
     }
 
     return () => {
