@@ -9,9 +9,10 @@
  * Power   : (user requirement: screen off whenever not needed)
  *             Home       off after 30 s     (DISPLAY_WAKE turns on)
  *             Request    stays on until ACCEPT
- *             Task       off 30 s after ACCEPT
- *             Completed  shown 5 s, then Home (30 s rule)
+ *             Task       off 60 s after ACCEPT (ACCEPT wakes it again)
+ *             Completed  stays on (task logic: ACCEPT or 5 s -> Home)
  *             Calibration / NeedsCalibration / SensorFault: stay on
+ *             (also in the middle of a task: faults always show)
  * Origin  : v1 DisplayManager / DisplayPowerManager / TFTDisplay.
  * ========================================================= */
 #pragma once
@@ -41,6 +42,8 @@ bool screen_on();
 void set_floor(int floor);         // -1 = unknown
 void set_wifi(bool connected);
 void set_calibration_result(bool ok, const char* message);
+// Task page hint: 0 "Collect the bags", 1 "Deliver the bags"
+void set_task_stage(uint8_t stage);
 
 const char* name(Page p);
 

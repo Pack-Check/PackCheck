@@ -28,8 +28,7 @@ namespace {
 // SECTION: Tuning
 // ---------------------------------------------------------
 constexpr uint32_t HOME_OFF_MS      = 30000;
-constexpr uint32_t TASK_OFF_MS      = 30000;   // after ACCEPT
-constexpr uint32_t COMPLETED_MS     = 5000;
+constexpr uint32_t TASK_OFF_MS      = 60000;   // after ACCEPT / ACCEPT wake
 constexpr uint32_t BOOT_MIN_MS      = 2000;    // logo visible at least this long
 constexpr uint32_t LIVE_REFRESH_MS  = 250;     // live values (calibration page)
 constexpr uint32_t STATUS_REFRESH_MS= 1000;    // battery / cart status
@@ -219,9 +218,6 @@ void update()
         case Page::Task:
             if (s_on && clock_ms::elapsed(s_activity, TASK_OFF_MS)) power(false);
             break;
-        case Page::Completed:
-            if (clock_ms::elapsed(s_page_since, COMPLETED_MS)) enter(Page::Home);
-            break;
         default:
             break;      // other pages stay on
     }
@@ -258,6 +254,7 @@ void show_request(const TaskInfo& t)
 void show_task(const TaskInfo& t)
 {
     s_m.task = t;
+    s_m.task_stage = 0;
     enter(Page::Task);
 }
 
@@ -292,6 +289,7 @@ void wake()
 bool screen_on() { return s_on; }
 
 void set_floor(int floor)   { s_m.floor = floor; }
+void set_task_stage(uint8_t s) { s_m.task_stage = s; }
 void set_wifi(bool on)      { s_m.wifi = on; }
 
 void set_calibration_result(bool ok, const char* message)

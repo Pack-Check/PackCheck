@@ -172,9 +172,10 @@ void task(const Model& m)
     value_card(124, 84, 102, 96, "ROOM", m.task.room);
     text_center(CX, 198, FONT_22, TEXT, m.task.type);
 
-    bool loaded = m.occ == ui::Occ::Loaded;
-    pill(CX, 244, 176, loaded ? GOLD : CARD, loaded ? BG : TEXT,
-         loaded ? "Bags on cart" : "Cart empty");
+    switch (m.task_stage) {
+        case 1:  pill(CX, 244, 196, GOLD, BG, "Deliver the bags");  break;
+        default: pill(CX, 244, 196, CARD, TEXT, "Collect the bags"); break;
+    }
 }
 
 void completed(const Model&)

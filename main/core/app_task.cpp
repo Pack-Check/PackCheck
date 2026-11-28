@@ -12,8 +12,10 @@
 #include "services/calibration.h"
 #include "services/occupancy.h"
 #include "ui/ui.h"
+#include "app/task.h"
 #include "core/clock.h"
 
+#include <cstring>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -61,54 +63,154 @@ void print_cal_readout()
 }
 
 // ---------------------------------------------------------
-// SECTION: Which page to show when nothing special is going on
+// SECTION: Cart health and "which page now"
+//   Priority: sensor fault > calibration needed > task > home.
+//   Faults show even in the middle of a task; the task is kept
+//   (paused) and its page comes back once the fault is fixed.
 // ---------------------------------------------------------
 bool s_sensor_fault = false;
 bool s_position_changed = false;
 
+bool cart_ready()
+{
+    return calibration::is_valid() && !s_sensor_fault && !s_cal_mode;
+}
+
+ui::TaskInfo to_ui(const task::Info& t)
+{
+    ui::TaskInfo u = {};
+    u.floor = t.floor;
+    memcpy(u.room, t.room, sizeof u.room);
+    memcpy(u.type, t.type, sizeof u.type);
+    return u;
+}
+
+void show_task_page()
+{
+    switch (task::state()) {
+        case task::State::WaitingForAccept:
+            ui::show_request(to_ui(task::info()));
+            break;
+        case task::State::Waiting:
+        case task::State::InProgress:
+            ui::show_task(to_ui(task::info()));
+            break;
+        case task::State::CartReachedGuest:
+            if (task::in_window()) {
+                ui::show_completed();
+            } else {
+                ui::show_task(to_ui(task::info()));
+                ui::set_task_stage(1);
+            }
+            break;
+        default:
+            ui::show_home();
+            break;
+    }
+}
+
 void show_rest_page()
 {
+    bool fault = s_sensor_fault || !calibration::is_valid();
+    if (fault && task::state() == task::State::WaitingForAccept) buzzer::stop();
+
     if (s_sensor_fault)                ui::show_sensor_fault("Distance sensors not responding");
     else if (!calibration::is_valid()) ui::show_needs_calibration(s_position_changed);
+    else if (task::active())           show_task_page();
     else                               ui::show_home();
 }
 
 // ---------------------------------------------------------
-// SECTION: TEST MAPPING (temporary, until the task logic step)
-//   ACCEPT       click on Home    -> fake NEW REQUEST + alert
-//                click on Request -> accept (task page, alert off)
-//                click on Task    -> fake completion
-//   DISPLAY_WAKE click      -> screen on (restarts the 30 s timer)
-//                long press -> DIAG: buzzer pin held HIGH until release
-//   WIFI_SETUP   click      -> fake Wi-Fi icon + floor number change
-//                long press -> fuel gauge quick-start
-//   CALIBRATION / CALIBRATION_PAGE -> calibration mode (see above)
+// SECTION: Tasks (glue between task logic, screen and buzzer)
 // ---------------------------------------------------------
-const ui::TaskInfo TEST_TASK = { 4, "412", "Check-out" };
-int s_test_floor = -1;
 
-void handle_accept()
+// Entry point for a new request. The MQTT step will call this
+// (through a queue) when the server assigns a job to this cart.
+task::AssignResult request_received(const task::Info& info)
 {
-    switch (ui::page()) {
-        case ui::Page::Home:
-            ESP_LOGI(TAG, "TEST: fake new request");
-            ui::show_request(TEST_TASK);
-            buzzer::play(buzzer::Pattern::TaskAlert);
-            break;
-        case ui::Page::Request:
-            ESP_LOGI(TAG, "Request accepted");
+    task::AssignResult r = task::assign(info, cart_ready());
+    if (r == task::AssignResult::Ok) {
+        ui::show_request(to_ui(info));
+        buzzer::play(buzzer::Pattern::TaskAlert);
+    }
+    return r;
+}
+
+void handle_task_event(task::Event e)
+{
+    switch (e) {
+        case task::Event::AlertTimeout:
             buzzer::stop();
-            buzzer::play(buzzer::Pattern::Confirm);
-            ui::show_task(TEST_TASK);
             break;
-        case ui::Page::Task:
-            ESP_LOGI(TAG, "TEST: fake task completion");
+        case task::Event::Started:
+            ESP_LOGI(TAG, ">>> TASK: cart on the way");
+            break;
+        case task::Event::Loaded:
+            ESP_LOGI(TAG, ">>> TASK: bags picked up, deliver them");
+            ui::set_task_stage(1);
+            break;
+        case task::Event::Unloading:        // bags off: tick page, ACCEPT or 5 s
             buzzer::play(buzzer::Pattern::Confirm);
             ui::show_completed();
+            break;
+        case task::Event::UnloadCancelled:  // bags back: return to the task
+            ui::show_task(to_ui(task::info()));
+            ui::set_task_stage(1);
+            break;
+        case task::Event::Completed:
+            ESP_LOGI(TAG, ">>> TASK COMPLETED (automatically, no ACCEPT)");
+            break;
+        case task::Event::Finished:
+            show_rest_page();               // home; screen off after 30 s
             break;
         default:
             break;
     }
+}
+
+// ACCEPT is the only button a bellboy uses (same as v1).
+//   request page   : accept
+//   completed page : complete the task now (else auto after 5 s)
+//   anything else  : wake the screen, show the task again (60 s)
+//   Long press does nothing (an accidental hold must never
+//   complete a task). While the cart has a fault: wake only.
+void handle_accept(buttons::Type type)
+{
+    if (type != buttons::Type::Click) return;
+
+    if (!cart_ready()) {
+        ui::wake();
+        return;
+    }
+    if (task::accept()) {
+        buzzer::stop();
+        buzzer::play(buzzer::Pattern::Confirm);
+        ui::show_task(to_ui(task::info()));
+    } else if (task::confirm_delivery()) {
+        ESP_LOGI(TAG, ">>> TASK COMPLETED (ACCEPT)");
+        buzzer::play(buzzer::Pattern::Confirm);
+    } else {
+        ui::wake();
+    }
+}
+
+// ---------------------------------------------------------
+// SECTION: TEST (temporary, until MQTT delivers real requests)
+//   WIFI_SETUP click      -> fake request (alternates check-out /
+//                            check-in)
+//   WIFI_SETUP long press -> fuel gauge quick-start
+//   DISPLAY_WAKE long     -> DIAG: buzzer pin held HIGH until release
+// ---------------------------------------------------------
+void fake_request()
+{
+    static int n = 0;
+    const task::Info list[] = {
+        { 4, "412", "Check-out" },
+        { 2, "215", "Check-in"  },
+    };
+    task::AssignResult r = request_received(list[n++ % 2]);
+    ESP_LOGI(TAG, "TEST: fake request -> %s", task::name(r));
+    if (r != task::AssignResult::Ok) buzzer::play(buzzer::Pattern::Error);
 }
 
 void handle_button(const buttons::Event& ev)
@@ -128,7 +230,7 @@ void handle_button(const buttons::Event& ev)
 
     switch (ev.id) {
         case Id::Accept:
-            if (ev.type == Type::Click) handle_accept();
+            handle_accept(ev.type);
             break;
 
         case Id::DisplayWake:
@@ -137,19 +239,17 @@ void handle_button(const buttons::Event& ev)
             break;
 
         case Id::WifiSetup:
-            if (ev.type == Type::Click) {
-                s_test_floor = s_test_floor >= 9 ? -1 : s_test_floor + 1;
-                ui::set_floor(s_test_floor);
-                ui::set_wifi(s_test_floor % 2 == 0);
-                ui::wake();
-                ESP_LOGI(TAG, "TEST: floor %d, Wi-Fi icon %s", s_test_floor,
-                         s_test_floor % 2 == 0 ? "on" : "off");
-            }
+            if (ev.type == Type::Click)     fake_request();
             if (ev.type == Type::LongPress) battery::quick_start();
             break;
 
         case Id::CalibrationPage:
             if (ev.type == Type::LongPress && !s_cal_mode) {
+                if (task::active()) {
+                    ESP_LOGW(TAG, "Task %s is paused while calibrating. The cart must be "
+                                  "EMPTY to calibrate: put the bags back before closing "
+                                  "the calibration page.", task::name(task::state()));
+                }
                 s_cal_mode = true;
                 buzzer::play(Pattern::Confirm);
                 ui::show_calibration();
@@ -183,11 +283,11 @@ void handle_button(const buttons::Event& ev)
 
 // ---------------------------------------------------------
 // SECTION: Running tilt check (sensor mounting moved?)
-//   Judged only when gravity is clean and nobody depends on the
-//   cart right now:
+//   Judged only when gravity is clean:
 //     - calibrated, not in calibration mode
 //     - cart STATIONARY for TILT_SETTLE_MS
-//     - no request / task / completed page on screen
+//   Also during a task: a moved sensor makes bag detection wrong,
+//   so the warning shows and the task pauses until recalibrated.
 //   Tilt must stay beyond the limit for TILT_HOLD_MS (ramps, a
 //   bump while parking) before calibration is invalidated.
 //   Total after a real change: ~3 s stop delay + 5 s + 10 s.
@@ -206,12 +306,10 @@ void monitor_tilt()
     if (!clock_ms::elapsed(s_tilt_last, TILT_CHECK_EVERY_MS)) return;
     s_tilt_last = now;
 
-    ui::Page p = ui::page();
-    bool busy = p == ui::Page::Request || p == ui::Page::Task || p == ui::Page::Completed;
     bool still = motion::state() == motion::State::Stationary;
 
     if (!still) s_still_since = now;
-    if (!calibration::is_valid() || s_cal_mode || calibration::running() || busy ||
+    if (!calibration::is_valid() || s_cal_mode || calibration::running() ||
         !still || (now - s_still_since) < TILT_SETTLE_MS) {
         s_tilt_bad_since = 0;
         return;
@@ -236,6 +334,40 @@ void monitor_tilt()
         s_position_changed = true;
         buzzer::play(buzzer::Pattern::Error);
         show_rest_page();
+    }
+}
+
+// ---------------------------------------------------------
+// SECTION: Running sensor check
+//   Both distance sensors down for SENSOR_FAULT_MS -> fault page
+//   (also mid-task). The tof service keeps retrying them; when one
+//   works again the fault clears and the previous page returns.
+//   One sensor down: occupancy continues with the other one.
+// ---------------------------------------------------------
+constexpr uint32_t SENSOR_FAULT_MS = 3000;
+uint32_t s_both_down_since = 0;
+
+void monitor_sensors()
+{
+    bool down = !tof::get(tof::Id::Tof1).ok && !tof::get(tof::Id::Tof2).ok;
+    uint32_t now = clock_ms::now();
+
+    if (!down) {
+        s_both_down_since = 0;
+        if (s_sensor_fault) {
+            s_sensor_fault = false;
+            ESP_LOGI(TAG, "Distance sensors working again");
+            occupancy::reset();
+            if (!s_cal_mode) show_rest_page();
+        }
+        return;
+    }
+    if (!s_both_down_since) s_both_down_since = now;
+    if (!s_sensor_fault && (now - s_both_down_since) >= SENSOR_FAULT_MS) {
+        s_sensor_fault = true;
+        ESP_LOGE(TAG, "SENSOR FAULT: both distance sensors down");
+        buzzer::play(buzzer::Pattern::Error);
+        if (!s_cal_mode) show_rest_page();
     }
 }
 
@@ -283,6 +415,10 @@ void app_loop(void*)
             case occupancy::Change::Unloaded: ESP_LOGI(TAG, ">>> BAGS UNLOADED"); break;
             default: break;
         }
+
+        monitor_sensors();
+        task::set_paused(!cart_ready());
+        handle_task_event(task::update(occupancy::state(), motion::state()));
 
         // One-time mounting check once motion has settled (3 s after start)
         if (!s_tilt_checked && clock_ms::elapsed(s_loop_start, 3000)) {
@@ -348,6 +484,7 @@ bool start()
         }
         calibration::init();
         occupancy::init();
+        task::init();
         ESP_LOGI(TAG, "I2C devices after TOF setup (expect 0x29 and 0x30 too):");
         i2c_bus::scan_and_log();
     } else {

@@ -44,6 +44,7 @@ struct Model {
 
     // Request / Task pages
     TaskInfo task;
+    uint8_t  task_stage;      // Task page: 0 collect the bags, 1 deliver them
 
     // Calibration page
     SensorView sensor[2];    // TOF1 (far), TOF2 (near)

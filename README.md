@@ -14,5 +14,6 @@ Layout:
                  fuel gauge, ILI9341 TFT
   main/services  motion, battery, TOF filtering, calibration, occupancy
   main/ui        screen pages, drawing, display power (own UI task)
+  main/app       task state machine (bellboy jobs)
   tools/         gen_fonts.py (regenerates main/ui/fonts, rarely needed)
 connectivity/ (Wi-Fi, MQTT, OTA, BLE floor) is added in later steps.
