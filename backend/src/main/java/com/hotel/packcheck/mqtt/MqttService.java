@@ -168,7 +168,7 @@ public class MqttService implements MqttCallback {
 
             Cart cart =
                     cartRepository
-                            .findByCartId(cartId)
+                            .findByCartIdIgnoreCase(cartId)
                             .orElseThrow(() ->
                                     new IllegalArgumentException(
                                             "Cart not found: " + cartId

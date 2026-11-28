@@ -10,6 +10,7 @@ function read(filePath: string): string {
 }
 
 const workspace = read(src("components", "HotelOpsWorkspace.tsx"));
+const authContext = read(src("context", "AuthContext.tsx"));
 
 describe("Assign Cart — no hard-coded fallback", () => {
   it("does not contain hard-coded CRT-01/CRT-02/CRT-03 cart fallback", () => {
@@ -74,5 +75,27 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(taskService).toMatch(/findByCartIdAndHotelHotelId/);
     expect(taskService).toMatch(/orElseThrow/);
     expect(taskService).toMatch(/Cart not found for this hotel\./);
+  });
+
+  it("Firebase cart discovery admits only backend-registered carts", () => {
+    expect(authContext).toMatch(/let registeredCarts:/);
+    expect(authContext).toMatch(/if \(!registeredIds\.has\(norm\)\) return;/);
+    expect(authContext).not.toMatch(/updated\.push\(\{\s*id: cartId/);
+  });
+
+  it("cart registration uses a globally unique cart ID", () => {
+    const cartEntity = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "entity", "Cart.java")
+    );
+    const cartRepository = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "repository", "CartRepository.java")
+    );
+    const cartService = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "service", "CartService.java")
+    );
+
+    expect(cartEntity).toMatch(/name = "uk_cart_id"/);
+    expect(cartRepository).toMatch(/existsByCartIdIgnoreCase/);
+    expect(cartService).toMatch(/existsByCartIdIgnoreCase/);
   });
 });

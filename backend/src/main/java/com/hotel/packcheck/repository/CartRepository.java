@@ -17,10 +17,8 @@ public interface CartRepository
             Long hotelId
     );
 
-    boolean existsByCartIdAndHotelHotelId(
-            String cartId,
-            Long hotelId
-    );
+    boolean existsByCartIdIgnoreCase(String cartId);
+    Optional<Cart> findByCartIdIgnoreCase(String cartId);
     Optional<Cart> findByCartId(String cartId);
     long countByHotelHotelIdAndMode(
             Long hotelId,

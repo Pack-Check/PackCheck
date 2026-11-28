@@ -11,8 +11,8 @@ import lombok.Setter;
         name = "carts",
         uniqueConstraints = {
                 @UniqueConstraint(
-                        name = "uk_cart_hotel",
-                        columnNames = {"hotel_id", "cart_id"}
+                        name = "uk_cart_id",
+                        columnNames = {"cart_id"}
                 )
         }
 )

@@ -24,18 +24,22 @@ public class CartService {
     @Transactional
     public CartResponse addCart(String cartId, Hotel hotel) {
 
-        if (cartRepository.existsByCartIdAndHotelHotelId(
-                cartId,
-                hotel.getHotelId())) {
+        String normalizedCartId = cartId.trim();
+
+        if (normalizedCartId.isEmpty()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+
+        if (cartRepository.existsByCartIdIgnoreCase(normalizedCartId)) {
 
             throw new IllegalArgumentException(
-                    "Cart is already registered with this hotel."
+                    "Cart is already registered to another hotel or this hotel."
             );
         }
 
         Cart cart = new Cart();
 
-        cart.setCartId(cartId);
+        cart.setCartId(normalizedCartId);
         cart.setHotel(hotel);
 
         Cart savedCart = cartRepository.save(cart);
