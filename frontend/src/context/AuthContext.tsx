@@ -259,117 +259,124 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Firebase integration for carts — direct Realtime Database cartStatus connection
   useEffect(() => {
     const unsubscribes: Array<() => void> = [];
+    let activeSession = true;
+    const abortController = new AbortController();
+    let registeredCarts: Array<{ cartId: string; mode?: string }> = [];
+    let registeredCartsLoaded = false;
+    let latestCartStatusSnapshot: Record<string, unknown> = {};
+    const liveStatusByCart = new Map<string, Record<string, unknown>>();
+    const normalizeCartId = (value?: string) =>
+      (value || "").trim().toUpperCase();
 
-    // 1. Direct Realtime Database subscription to /cartStatus
+    const reconcileRegisteredCarts = () => {
+      setCartsState((prev) => {
+        const reconciled = registeredCarts.map((apiCart) => {
+          const norm = normalizeCartId(apiCart.cartId);
+          const rawVal = liveStatusByCart.get(norm);
+          const existing = prev.find((cart) =>
+            normalizeCartId(cart.id) === norm
+          );
+
+          if (rawVal) {
+            const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
+            const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
+            const reqFloor =
+              typeof rawVal.requestedFloor === "number"
+                ? rawVal.requestedFloor
+                : (typeof rawVal.reqFloor === "number" ? rawVal.reqFloor : existing?.reqFloor);
+            const reqRoom =
+              typeof rawVal.requestedRoom === "string" && rawVal.requestedRoom
+                ? rawVal.requestedRoom
+                : (typeof rawVal.reqRoom === "string" && rawVal.reqRoom ? rawVal.reqRoom : existing?.reqRoom);
+
+            return {
+              id: apiCart.cartId,
+              name: apiCart.cartId,
+              floor: typeof rawVal.floor === "number" ? rawVal.floor : (existing?.floor ?? 1),
+              status: apiCart.mode === "MAINTENANCE" ||
+                String(rawVal.status ?? "").toLowerCase() === "maintenance"
+                ? "Maintenance" as const
+                : "Active" as const,
+              occupancy: occStr === "EMPTY" || occStr === "AVAILABLE"
+                ? "AVAILABLE" as const
+                : "OCCUPIED" as const,
+              currentTask: taskStatus === "IDLE"
+                ? "Ready for dispatch"
+                : (taskStatus || existing?.currentTask || "Ready for dispatch"),
+              battery: typeof rawVal.battery === "number" ? rawVal.battery : (existing?.battery ?? 100),
+              motion: rawVal.motion ? String(rawVal.motion).trim().toUpperCase() : (existing?.motion ?? "STATIONARY"),
+              reqFloor: taskStatus === "IDLE" ? undefined : reqFloor,
+              reqRoom: taskStatus === "IDLE" ? undefined : reqRoom,
+            };
+          }
+
+          return existing ?? {
+            id: apiCart.cartId,
+            name: apiCart.cartId,
+            floor: 1,
+            status: apiCart.mode === "MAINTENANCE" ? "Maintenance" as const : "Active" as const,
+            occupancy: "AVAILABLE" as const,
+            currentTask: "Ready for dispatch",
+            battery: 100
+          };
+        });
+
+        saveCarts(reconciled);
+        return reconciled;
+      });
+    };
+
+    const refreshLiveCartStatuses = () => {
+      if (!registeredCartsLoaded) return;
+
+      const registeredIds = new Set(
+        registeredCarts.map((cart) => normalizeCartId(cart.cartId))
+      );
+      liveStatusByCart.clear();
+
+      const idleCartNorms = new Set<string>();
+      Object.entries(latestCartStatusSnapshot).forEach(([cartKey, rawVal]) => {
+        if (!isRecord(rawVal)) return;
+        const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
+        const norm = normalizeCartId(cartId);
+        if (!registeredIds.has(norm)) return;
+
+        liveStatusByCart.set(norm, rawVal);
+        if (rawVal.taskStatus === "IDLE") idleCartNorms.add(norm);
+      });
+
+      if (idleCartNorms.size > 0) {
+        const currentReqs = getRequests();
+        const hasActive = currentReqs.some((r) => {
+          const rNorm = normalizeCartId(r.cartId);
+          return rNorm && idleCartNorms.has(rNorm) && r.status === "Pending";
+        });
+        if (hasActive) {
+          const updatedReqs = currentReqs.map((r) => {
+            const rNorm = normalizeCartId(r.cartId);
+            if (rNorm && idleCartNorms.has(rNorm) && r.status === "Pending") {
+              return { ...r, status: "Completed" as const, actionState: "Completed" as const };
+            }
+            return r;
+          });
+          saveRequests(updatedReqs);
+          setRequestsState(updatedReqs);
+        }
+      }
+    };
+
+    reconcileRegisteredCarts();
+
+    // Direct RTDB subscription; only registered carts are admitted into state.
     const allCartsRef = ref(rtdb, "cartStatus");
     const allCartsListener = onValue(
       allCartsRef,
       (snapshot) => {
+        if (!activeSession) return;
         const data = snapshot.val();
-        if (isRecord(data)) {
-          // 1. Complete pending requests for idle carts cleanly outside setCartsState
-          const idleCartNorms = new Set<string>();
-          Object.entries(data).forEach(([cartKey, rawVal]) => {
-            if (!isRecord(rawVal)) return;
-            if (rawVal.taskStatus === "IDLE") {
-              const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
-              idleCartNorms.add(cartId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase());
-            }
-          });
-
-          if (idleCartNorms.size > 0) {
-            const currentReqs = getRequests();
-            const hasActive = currentReqs.some((r) => {
-              const rNorm = r.cartId?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-              return rNorm && idleCartNorms.has(rNorm) && r.status === "Pending";
-            });
-            if (hasActive) {
-              const updatedReqs = currentReqs.map((r) => {
-                const rNorm = r.cartId?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-                if (rNorm && idleCartNorms.has(rNorm) && r.status === "Pending") {
-                  return { ...r, status: "Completed" as const, actionState: "Completed" as const };
-                }
-                return r;
-              });
-              saveRequests(updatedReqs);
-              setRequestsState(updatedReqs);
-            }
-          }
-
-          // 2. Purely update cartsState
-          setCartsState((prev) => {
-            const updated = [...prev];
-
-            Object.entries(data).forEach(([cartKey, rawVal]) => {
-              if (!isRecord(rawVal)) return;
-              const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
-              const normKey = cartId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-
-              const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
-              const isAvailable = occStr === "EMPTY" || occStr === "AVAILABLE";
-              const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
-              const taskStr =
-                taskStatus === "IDLE"
-                  ? "Ready for dispatch"
-                  : (taskStatus || "Ready for dispatch");
-              const motionStr = rawVal.motion
-                ? String(rawVal.motion).trim().toUpperCase()
-                : "STATIONARY";
-              const batteryVal =
-                typeof rawVal.battery === "number" ? rawVal.battery : 100;
-              const floorVal =
-                typeof rawVal.floor === "number" ? rawVal.floor : 1;
-              const isMaint =
-                rawVal.mode === "MAINTENANCE" ||
-                String(rawVal.status ?? "").toLowerCase() === "maintenance";
-
-              const idx = updated.findIndex((c) => {
-                const cNorm = c.id.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-                return c.id === cartId || cNorm === normKey;
-              });
-
-              const reqFloorVal =
-                typeof rawVal.requestedFloor === "number"
-                  ? rawVal.requestedFloor
-                  : (typeof rawVal.reqFloor === "number" ? rawVal.reqFloor : undefined);
-              const reqRoomVal =
-                typeof rawVal.requestedRoom === "string" && rawVal.requestedRoom
-                  ? rawVal.requestedRoom
-                  : (typeof rawVal.reqRoom === "string" && rawVal.reqRoom ? rawVal.reqRoom : undefined);
-              const isCartIdle = taskStatus === "IDLE";
-
-              if (idx >= 0) {
-                updated[idx] = {
-                  ...updated[idx],
-                  floor: floorVal,
-                  battery: batteryVal,
-                  motion: motionStr,
-                  occupancy: isAvailable ? "AVAILABLE" : "OCCUPIED",
-                  currentTask: taskStr,
-                  status: isMaint ? "Maintenance" : "Active",
-                  reqFloor: isCartIdle ? undefined : (reqFloorVal ?? updated[idx].reqFloor),
-                  reqRoom: isCartIdle ? undefined : (reqRoomVal ?? updated[idx].reqRoom),
-                };
-              } else {
-                updated.push({
-                  id: cartId,
-                  name: cartId,
-                  floor: floorVal,
-                  status: isMaint ? "Maintenance" : "Active",
-                  occupancy: isAvailable ? "AVAILABLE" : "OCCUPIED",
-                  currentTask: taskStr,
-                  battery: batteryVal,
-                  motion: motionStr,
-                  reqFloor: isCartIdle ? undefined : reqFloorVal,
-                  reqRoom: isCartIdle ? undefined : reqRoomVal,
-                });
-              }
-            });
-
-            saveCarts(updated);
-            return updated;
-          });
-        }
+        latestCartStatusSnapshot = isRecord(data) ? data : {};
+        refreshLiveCartStatuses();
+        reconcileRegisteredCarts();
       },
       (error) => {
         console.warn("RTDB cartStatus subscription error:", error);
@@ -381,40 +388,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
     if (token) {
       fetch(`${API_BASE_URL}/packcheck/carts`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
+        signal: abortController.signal
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((apiCarts: unknown) => {
-          if (Array.isArray(apiCarts) && apiCarts.length > 0) {
-            setCartsState((prev) => {
-              const updated = [...prev];
-              apiCarts.filter(isBackendCart).forEach((apiCart) => {
-                const idx = updated.findIndex((c) => c.id === apiCart.cartId);
-                if (idx >= 0) {
-                  if (apiCart.mode === "MAINTENANCE") {
-                    updated[idx] = { ...updated[idx], status: "Maintenance" };
-                  }
-                } else {
-                  updated.push({
-                    id: apiCart.cartId,
-                    name: apiCart.cartId,
-                    floor: 1,
-                    status: apiCart.mode === "MAINTENANCE" ? "Maintenance" : "Active",
-                    occupancy: "AVAILABLE",
-                    currentTask: "Ready for dispatch",
-                    battery: 100
-                  });
-                }
-              });
-              saveCarts(updated);
-              return updated;
-            });
-          }
+          if (!activeSession) return;
+          registeredCarts = Array.isArray(apiCarts)
+            ? apiCarts.filter(isBackendCart)
+            : [];
+          registeredCartsLoaded = true;
+          refreshLiveCartStatuses();
+          reconcileRegisteredCarts();
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!activeSession) return;
+          registeredCarts = [];
+          registeredCartsLoaded = true;
+          refreshLiveCartStatuses();
+          reconcileRegisteredCarts();
+        });
+    } else {
+      registeredCartsLoaded = true;
     }
 
     return () => {
+      activeSession = false;
+      abortController.abort();
       unsubscribes.forEach((unsub) => unsub());
     };
   }, [user]);
@@ -692,7 +692,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRequestsState(updated);
     saveRequests(updated);
 
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const updatedCarts = carts.map(c =>
       c.id === cart.id || norm(c.id) === norm(cart.id)
         ? { ...c, occupancy: "OCCUPIED" as const, currentTask: "Sent", reqFloor, reqRoom }
@@ -702,17 +702,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveCarts(updatedCarts);
 
     try {
-      const normKey = norm(cart.id);
-      const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
       const updates = {
         taskStatus: "SENT",
         requestedFloor: reqFloor,
         requestedRoom: reqRoom
       };
-      update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-      if (cart.id !== cartKey) {
-        update(ref(rtdb, `cartStatus/${cart.id}`), updates).catch(() => {});
-      }
+      update(ref(rtdb, `cartStatus/${cart.id}`), updates).catch(() => {});
     } catch {}
   };
 
@@ -742,7 +737,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const advanceRequestForCart = (cartId: string) => {
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const activeRequest = requests.find(r => (r.cartId === cartId || norm(r.cartId || "") === norm(cartId)) && r.status === "Pending");
     if (!activeRequest) return;
 
@@ -777,17 +772,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (isEnding) {
       try {
-        const normKey = norm(cartId);
-        const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
         const updates = {
           taskStatus: "IDLE",
           requestedFloor: null,
           requestedRoom: null
         };
-        update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-        if (cartId !== cartKey) {
-          update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-        }
+        update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
       } catch {}
     }
   };
@@ -850,7 +840,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const cartId = targetReq?.cartId;
     if (cartId) {
-      const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+      const norm = (s: string) => s.trim().toUpperCase();
       const hasOtherPending = updatedRequests.some(r => (r.cartId === cartId || norm(r.cartId || "") === norm(cartId)) && r.status === "Pending");
       if (!hasOtherPending) {
         const updatedCarts = carts.map(c =>
@@ -868,17 +858,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         saveCarts(updatedCarts);
 
         try {
-          const normKey = norm(cartId);
-          const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
           const updates = {
             taskStatus: "IDLE",
             requestedFloor: null,
             requestedRoom: null
           };
-          update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-          if (cartId !== cartKey) {
-            update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-          }
+          update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
         } catch {}
       }
     }
@@ -907,7 +892,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRequestsState(updatedRequests);
     saveRequests(updatedRequests);
 
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const updatedCarts = carts.map(c =>
       c.id === cartId || norm(c.id) === norm(cartId)
         ? {
@@ -922,17 +907,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveCarts(updatedCarts);
 
     try {
-      const normKey = norm(cartId);
-      const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
       const updates = {
         taskStatus: "SENT",
         requestedFloor: assignedFloor,
         requestedRoom: assignedRoom
       };
-      update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-      if (cartId !== cartKey) {
-        update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-      }
+      update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
     } catch (e) {
       console.warn("Failed to update cartStatus in RTDB on assign:", e);
     }

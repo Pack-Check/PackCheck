@@ -25,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -168,7 +169,7 @@ public class MqttService implements MqttCallback {
 
             Cart cart =
                     cartRepository
-                            .findByCartId(cartId)
+                            .findByCanonicalCartId(cartId.trim().toUpperCase(Locale.ROOT))
                             .orElseThrow(() ->
                                     new IllegalArgumentException(
                                             "Cart not found: " + cartId

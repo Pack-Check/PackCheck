@@ -10,6 +10,7 @@ function read(filePath: string): string {
 }
 
 const workspace = read(src("components", "HotelOpsWorkspace.tsx"));
+const authContext = read(src("context", "AuthContext.tsx"));
 
 describe("Assign Cart — no hard-coded fallback", () => {
   it("does not contain hard-coded CRT-01/CRT-02/CRT-03 cart fallback", () => {
@@ -74,5 +75,46 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(taskService).toMatch(/findByCartIdAndHotelHotelId/);
     expect(taskService).toMatch(/orElseThrow/);
     expect(taskService).toMatch(/Cart not found for this hotel\./);
+  });
+
+  it("Firebase cart discovery admits only backend-registered carts", () => {
+    expect(authContext).toMatch(/let registeredCarts:/);
+    expect(authContext).toMatch(/if \(!registeredIds\.has\(norm\)\) return;/);
+    expect(authContext).toMatch(/let latestCartStatusSnapshot: Record<string, unknown> = \{\}/);
+    expect(authContext).toMatch(/latestCartStatusSnapshot = isRecord\(data\) \? data : \{\};\s*refreshLiveCartStatuses\(\)/);
+    expect(authContext).toMatch(/registeredCartsLoaded = true;\s*refreshLiveCartStatuses\(\)/);
+    expect(authContext).toMatch(/const abortController = new AbortController\(\)/);
+    expect(authContext).toMatch(/signal: abortController\.signal/);
+    expect(authContext).toMatch(/activeSession = false/);
+    expect(authContext).toMatch(/const normalizeCartId = \(value\?: string\) =>\s*\(value \|\| ""\)\.trim\(\)\.toUpperCase\(\)/);
+    expect(authContext).not.toMatch(/updated\.push\(\{\s*id: cartId/);
+  });
+
+  it("Firebase matching preserves punctuation-distinct cart IDs", () => {
+    const normalizeCartId = authContext.match(
+      /const normalizeCartId = \(value\?: string\) =>\s*([^\n]+)/
+    )?.[1];
+    expect(normalizeCartId?.trim()).toBe('(value || "").trim().toUpperCase();');
+    expect(normalizeCartId).not.toContain("replace(");
+    expect(authContext).not.toMatch(/replace\(\/\[\^a-zA-Z0-9\]\/g, ""\)\.toLowerCase\(\)/);
+    expect(workspace).not.toMatch(/replace\(\/\[\^a-zA-Z0-9\]\/g, ""\)\.toLowerCase\(\)/);
+  });
+
+  it("cart registration uses a globally unique cart ID", () => {
+    const cartEntity = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "entity", "Cart.java")
+    );
+    const cartRepository = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "repository", "CartRepository.java")
+    );
+    const cartService = read(
+      path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "service", "CartService.java")
+    );
+
+    expect(cartEntity).toMatch(/name = "uk_canonical_cart_id"/);
+    expect(cartEntity).toMatch(/canonicalCartId/);
+    expect(cartRepository).toMatch(/existsByCanonicalCartId/);
+    expect(cartRepository).toMatch(/findByCanonicalCartId/);
+    expect(cartService).toMatch(/existsByCanonicalCartId/);
   });
 });

@@ -17,11 +17,13 @@ public interface CartRepository
             Long hotelId
     );
 
-    boolean existsByCartIdAndHotelHotelId(
-            String cartId,
+    Optional<Cart> findByCanonicalCartIdAndHotelHotelId(
+            String canonicalCartId,
             Long hotelId
     );
-    Optional<Cart> findByCartId(String cartId);
+
+    boolean existsByCanonicalCartId(String canonicalCartId);
+    Optional<Cart> findByCanonicalCartId(String canonicalCartId);
     long countByHotelHotelIdAndMode(
             Long hotelId,
             CartMode mode
