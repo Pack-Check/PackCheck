@@ -6,13 +6,15 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.Locale;
+
 @Entity
 @Table(
         name = "carts",
         uniqueConstraints = {
                 @UniqueConstraint(
-                        name = "uk_cart_id",
-                        columnNames = {"cart_id"}
+                        name = "uk_canonical_cart_id",
+                        columnNames = {"canonical_cart_id"}
                 )
         }
 )
@@ -28,6 +30,9 @@ public class Cart {
     @Column(name = "cart_id", nullable = false)
     private String cartId;
 
+    @Column(name = "canonical_cart_id", nullable = false)
+    private String canonicalCartId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private CartMode mode = CartMode.ACTIVE;
@@ -35,4 +40,12 @@ public class Cart {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "hotel_id", nullable = false)
     private Hotel hotel;
+
+    @PrePersist
+    @PreUpdate
+    public void normalizeCartId() {
+        canonicalCartId = cartId == null
+                ? null
+                : cartId.trim().toUpperCase(Locale.ROOT);
+    }
 }

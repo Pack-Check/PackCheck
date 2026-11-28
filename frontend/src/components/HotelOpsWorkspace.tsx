@@ -658,7 +658,7 @@ function FleetOperationsPage({
   const paginatedCarts = filteredCarts.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   const getRequestForCart = (cartId: string) => {
-    const norm = (id?: string) => (id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (id?: string) => (id || "").trim().toUpperCase();
     const cNorm = norm(cartId);
     const cart = carts.find(c => c.id === cartId || norm(c.id) === cNorm);
     const task = (cart?.currentTask || "").toUpperCase();
@@ -1191,7 +1191,7 @@ function RequestActivityPage({
     // No hard-coded CRT-01/CRT-02/CRT-03 fallback is ever used.
     const list = carts ?? [];
 
-    const norm = (id?: string) => (id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (id?: string) => (id || "").trim().toUpperCase();
 
     return list.filter((cart) => {
       // Must not be currently occupied
@@ -1216,7 +1216,7 @@ function RequestActivityPage({
     setAssignCartTarget(req);
     // Build choices only from the hotel's actual registered carts.
     const list = carts ?? [];
-    const norm = (id?: string) => (id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (id?: string) => (id || "").trim().toUpperCase();
     const available = list.filter((c) => {
       if (c.occupancy === "OCCUPIED") return req.cartId === c.id || norm(req.cartId) === norm(c.id);
       if (c.status !== "Active") return false;

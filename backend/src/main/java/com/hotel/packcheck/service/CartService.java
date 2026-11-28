@@ -6,10 +6,13 @@ import com.hotel.packcheck.entity.Cart;
 import com.hotel.packcheck.entity.Hotel;
 import com.hotel.packcheck.mqtt.MqttService;
 import com.hotel.packcheck.repository.CartRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 import com.hotel.packcheck.enums.CartMode;
 @Service
 public class CartService {
@@ -24,13 +27,19 @@ public class CartService {
     @Transactional
     public CartResponse addCart(String cartId, Hotel hotel) {
 
+        if (cartId == null) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+
         String normalizedCartId = cartId.trim();
 
         if (normalizedCartId.isEmpty()) {
             throw new IllegalArgumentException("Cart ID must not be empty.");
         }
 
-        if (cartRepository.existsByCartIdIgnoreCase(normalizedCartId)) {
+        String canonicalCartId = normalizedCartId.toUpperCase(Locale.ROOT);
+
+        if (cartRepository.existsByCanonicalCartId(canonicalCartId)) {
 
             throw new IllegalArgumentException(
                     "Cart is already registered to another hotel or this hotel."
@@ -40,9 +49,24 @@ public class CartService {
         Cart cart = new Cart();
 
         cart.setCartId(normalizedCartId);
+        cart.setCanonicalCartId(canonicalCartId);
         cart.setHotel(hotel);
 
-        Cart savedCart = cartRepository.save(cart);
+        Cart savedCart;
+        try {
+            savedCart = cartRepository.saveAndFlush(cart);
+        } catch (DataIntegrityViolationException exception) {
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConstraintViolationException constraint
+                        && "uk_canonical_cart_id".equals(constraint.getConstraintName())) {
+                    throw new IllegalArgumentException(
+                            "Cart is already registered to another hotel or this hotel.",
+                            exception
+                    );
+                }
+            }
+            throw exception;
+        }
 
         return new CartResponse(
                 savedCart.getCartRecordId(),

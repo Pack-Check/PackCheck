@@ -259,10 +259,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Firebase integration for carts — direct Realtime Database cartStatus connection
   useEffect(() => {
     const unsubscribes: Array<() => void> = [];
+    let activeSession = true;
+    const abortController = new AbortController();
     let registeredCarts: Array<{ cartId: string; mode?: string }> = [];
     const liveStatusByCart = new Map<string, Record<string, unknown>>();
     const normalizeCartId = (value?: string) =>
-      (value || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+      (value || "").trim().toUpperCase();
 
     const reconcileRegisteredCarts = () => {
       setCartsState((prev) => {
@@ -322,6 +324,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
+    reconcileRegisteredCarts();
+
     // Direct RTDB subscription; only registered carts are admitted into state.
     const allCartsRef = ref(rtdb, "cartStatus");
     const allCartsListener = onValue(
@@ -348,12 +352,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (idleCartNorms.size > 0) {
             const currentReqs = getRequests();
             const hasActive = currentReqs.some((r) => {
-              const rNorm = r.cartId?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+              const rNorm = normalizeCartId(r.cartId);
               return rNorm && idleCartNorms.has(rNorm) && r.status === "Pending";
             });
             if (hasActive) {
               const updatedReqs = currentReqs.map((r) => {
-                const rNorm = r.cartId?.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+                const rNorm = normalizeCartId(r.cartId);
                 if (rNorm && idleCartNorms.has(rNorm) && r.status === "Pending") {
                   return { ...r, status: "Completed" as const, actionState: "Completed" as const };
                 }
@@ -377,22 +381,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
     if (token) {
       fetch(`${API_BASE_URL}/packcheck/carts`, {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
+        signal: abortController.signal
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((apiCarts: unknown) => {
+          if (!activeSession) return;
           registeredCarts = Array.isArray(apiCarts)
             ? apiCarts.filter(isBackendCart)
             : [];
           reconcileRegisteredCarts();
         })
         .catch(() => {
+          if (!activeSession) return;
           registeredCarts = [];
           reconcileRegisteredCarts();
         });
     }
 
     return () => {
+      activeSession = false;
+      abortController.abort();
       unsubscribes.forEach((unsub) => unsub());
     };
   }, [user]);
@@ -670,7 +679,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRequestsState(updated);
     saveRequests(updated);
 
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const updatedCarts = carts.map(c =>
       c.id === cart.id || norm(c.id) === norm(cart.id)
         ? { ...c, occupancy: "OCCUPIED" as const, currentTask: "Sent", reqFloor, reqRoom }
@@ -680,17 +689,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveCarts(updatedCarts);
 
     try {
-      const normKey = norm(cart.id);
-      const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
       const updates = {
         taskStatus: "SENT",
         requestedFloor: reqFloor,
         requestedRoom: reqRoom
       };
-      update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-      if (cart.id !== cartKey) {
-        update(ref(rtdb, `cartStatus/${cart.id}`), updates).catch(() => {});
-      }
+      update(ref(rtdb, `cartStatus/${cart.id}`), updates).catch(() => {});
     } catch {}
   };
 
@@ -720,7 +724,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const advanceRequestForCart = (cartId: string) => {
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const activeRequest = requests.find(r => (r.cartId === cartId || norm(r.cartId || "") === norm(cartId)) && r.status === "Pending");
     if (!activeRequest) return;
 
@@ -755,17 +759,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (isEnding) {
       try {
-        const normKey = norm(cartId);
-        const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
         const updates = {
           taskStatus: "IDLE",
           requestedFloor: null,
           requestedRoom: null
         };
-        update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-        if (cartId !== cartKey) {
-          update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-        }
+        update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
       } catch {}
     }
   };
@@ -828,7 +827,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const cartId = targetReq?.cartId;
     if (cartId) {
-      const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+      const norm = (s: string) => s.trim().toUpperCase();
       const hasOtherPending = updatedRequests.some(r => (r.cartId === cartId || norm(r.cartId || "") === norm(cartId)) && r.status === "Pending");
       if (!hasOtherPending) {
         const updatedCarts = carts.map(c =>
@@ -846,17 +845,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         saveCarts(updatedCarts);
 
         try {
-          const normKey = norm(cartId);
-          const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
           const updates = {
             taskStatus: "IDLE",
             requestedFloor: null,
             requestedRoom: null
           };
-          update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-          if (cartId !== cartKey) {
-            update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-          }
+          update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
         } catch {}
       }
     }
@@ -885,7 +879,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRequestsState(updatedRequests);
     saveRequests(updatedRequests);
 
-    const norm = (s: string) => s.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const norm = (s: string) => s.trim().toUpperCase();
     const updatedCarts = carts.map(c =>
       c.id === cartId || norm(c.id) === norm(cartId)
         ? {
@@ -900,17 +894,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveCarts(updatedCarts);
 
     try {
-      const normKey = norm(cartId);
-      const cartKey = normKey.startsWith("cart") ? normKey : `cart${normKey.replace(/\D/g, "").padStart(2, "0")}`;
       const updates = {
         taskStatus: "SENT",
         requestedFloor: assignedFloor,
         requestedRoom: assignedRoom
       };
-      update(ref(rtdb, `cartStatus/${cartKey}`), updates).catch(() => {});
-      if (cartId !== cartKey) {
-        update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-      }
+      update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
     } catch (e) {
       console.warn("Failed to update cartStatus in RTDB on assign:", e);
     }
