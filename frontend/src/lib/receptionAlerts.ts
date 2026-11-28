@@ -133,9 +133,8 @@ export interface AliasCoordinatorDeps {
  *   request state while another alias still has usable data.
  * - The combined request state is cleared only when all configured aliases have delivered
  *   snapshots and the merged effective list is empty.
- * - The initial alert baseline is established only after all configured aliases have
- *   each delivered at least one usable (non-empty) snapshot. Empty snapshots do not count
- *   toward baseline readiness for an alias.
+ * - The initial alert baseline is established after all configured aliases have delivered
+ *   a snapshot. Empty snapshots count toward baseline readiness.
  * - After baseline, alert once per genuinely new, reopened, or meaningfully updated
  *   pending request, deduplicating across aliases.
  *
@@ -147,7 +146,6 @@ export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
 } {
   // Per-alias state
   const aliasData: Array<OperationalRequest[] | null> = Array(deps.sourceCount).fill(null);
-  const aliasHasBaseline: boolean[] = Array(deps.sourceCount).fill(false);
 
   // Shared: combined prevRequests at last commit point for change-detection
   let prevCommittedRequests: OperationalRequest[] = [];
@@ -160,8 +158,8 @@ export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
    * Called after any alias delivers a snapshot.
    */
   function recompute() {
-    // Determine which aliases have delivered a usable snapshot
-    const baselineReady = aliasHasBaseline.every(Boolean);
+    // Empty snapshots count as delivered for baseline readiness.
+    const baselineReady = aliasData.every((d) => d !== null);
 
     // Combined effective list from all aliases that have delivered usable data
     const usableSources = aliasData.filter(
@@ -193,7 +191,7 @@ export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
 
     if (!baselineEstablished) {
       if (baselineReady) {
-        // All aliases have their first usable snapshot — establish baseline now
+        // All aliases have reported — establish baseline now
         baselineEstablished = true;
         prevCommittedRequests = merged;
       }
@@ -229,7 +227,6 @@ export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
           // but do NOT clear aliasData[aliasIndex] if it previously had data —
           // set to empty list to indicate "this source is now empty"
           aliasData[aliasIndex] = [];
-          // Do NOT set aliasHasBaseline for this alias — empty doesn't count
           recompute();
           return;
         }
@@ -246,9 +243,6 @@ export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
 
         // Usable non-empty snapshot for this alias
         aliasData[aliasIndex] = parsed;
-        if (!aliasHasBaseline[aliasIndex]) {
-          aliasHasBaseline[aliasIndex] = true;
-        }
 
         recompute();
       };

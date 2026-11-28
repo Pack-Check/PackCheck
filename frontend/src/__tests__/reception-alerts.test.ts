@@ -355,6 +355,20 @@ describe("Issue #11 — Firebase alias coordinator race & isolation", () => {
     expect(alerts).toEqual([]);
   });
 
+  it("counts a null alias snapshot toward baseline readiness", () => {
+    const { handlers, alerts } = setupAliasHarness(2);
+    const [primary, compact] = handlers as [(d: unknown) => void, (d: unknown) => void];
+
+    primary(floorMap([{ room: "room101" }]));
+    compact(null);
+    expect(alerts).toEqual([]);
+
+    primary(floorMap([{ room: "room101", minibar: "yes" }]));
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.id).toBe("RR-1-101");
+    expect(alerts[0]?.miniBar).toBe("yes");
+  });
+
   it("2a. aliases deliver populated snapshots in order primary then compact: no startup alerts", () => {
     const { handlers, alerts } = setupAliasHarness(2);
     const [primary, compact] = handlers as [(d: unknown) => void, (d: unknown) => void];
