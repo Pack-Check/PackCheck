@@ -2,12 +2,15 @@ import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import type { OperationalRequest } from "../lib/mockDb";
-import { parseRoyalRitisHotelRequests, type HotelFloorsMap } from "../lib/hotelData";
+import type { HotelFloorsMap } from "../lib/hotelData";
 import {
+  createHotelRequestsSnapshotHandler,
   findChangedPendingGuestRequests,
   getRoomMuteKey,
   hasRequestAlertChanged,
   isAlertablePendingRequest,
+  processReceptionNotificationEvent,
+  syncAlertedRequestsCache,
 } from "../lib/receptionAlerts";
 
 const ROOT = path.resolve(__dirname, "../../");
@@ -38,7 +41,7 @@ function makeRequest(overrides: Partial<OperationalRequest> = {}): OperationalRe
   };
 }
 
-describe("Issue #11 — Reception alert deduplication logic", () => {
+describe("Issue #11 — Reception alert filtering & deduplication helpers", () => {
   it("accepts only active non-empty Pending guest requests", () => {
     expect(isAlertablePendingRequest(makeRequest())).toBe(true);
     expect(isAlertablePendingRequest(makeRequest({ status: "Completed" }))).toBe(false);
@@ -47,30 +50,6 @@ describe("Issue #11 — Reception alert deduplication logic", () => {
     expect(isAlertablePendingRequest(makeRequest({ title: "No Active Request" }))).toBe(false);
     expect(isAlertablePendingRequest(makeRequest({ requestType: "No Active Request" }))).toBe(false);
     expect(isAlertablePendingRequest(makeRequest({ title: "No active order" }))).toBe(false);
-  });
-
-  it("alerts once for a new pending request and ignores already-seen unchanged requests", () => {
-    const req = makeRequest();
-    expect(hasRequestAlertChanged(req, undefined)).toBe(true);
-    expect(hasRequestAlertChanged({ ...req }, req)).toBe(false);
-  });
-
-  it("alerts when a pending guest request title changes or minibar turns on", () => {
-    const initial = makeRequest({ title: "Checkout Only", miniBar: "no" });
-    const updatedTitle = makeRequest({ title: "Checkout & Cart Assistance", miniBar: "no" });
-    const miniBarOn = makeRequest({ title: "Checkout & Cart Assistance", miniBar: "yes" });
-    const miniBarOff = makeRequest({ title: "Checkout & Cart Assistance", miniBar: "no" });
-
-    expect(hasRequestAlertChanged(updatedTitle, initial)).toBe(true);
-    expect(hasRequestAlertChanged(miniBarOn, updatedTitle)).toBe(true);
-    expect(hasRequestAlertChanged(miniBarOff, miniBarOn)).toBe(false);
-  });
-
-  it("alerts when a previously completed request is re-opened as Pending", () => {
-    const completed = makeRequest({ status: "Completed", title: "No Active Request" });
-    const reopened = makeRequest({ status: "Pending", title: "Checkout Only" });
-
-    expect(hasRequestAlertChanged(reopened, completed)).toBe(true);
   });
 
   it("respects room mute windows when filtering changed pending guest requests", () => {
@@ -83,49 +62,32 @@ describe("Issue #11 — Reception alert deduplication logic", () => {
     expect(findChangedPendingGuestRequests([req], [], clearingRooms, now + 6_000)).toEqual([req]);
   });
 
-  it("triggers exactly one chime, toast, and popup per new or updated guest request across repeated events", () => {
+  it("triggers exactly one chime, toast, and popup per new or updated guest request via exported dispatcher", () => {
     const playChime = vi.fn();
     const showToast = vi.fn();
     const setPopup = vi.fn();
     const alerted = new Map<string, OperationalRequest>();
 
-    const handleNotificationEvent = (req: OperationalRequest) => {
-      const prev = alerted.get(req.id);
-      if (!hasRequestAlertChanged(req, prev)) return;
-      alerted.set(req.id, req);
-      playChime();
-      setPopup(req);
-      showToast(req.id);
-    };
-
-    const syncRequestsState = (requests: OperationalRequest[]) => {
-      const byId = new Map(requests.map((r) => [r.id, r]));
-      for (const [id, prevAlerted] of alerted.entries()) {
-        const current = byId.get(id);
-        if (!current || current.status !== "Pending") {
-          alerted.delete(id);
-        } else if (prevAlerted.miniBar === "yes" && current.miniBar !== "yes") {
-          alerted.set(id, current);
-        }
-      }
-    };
+    const trigger = (req: OperationalRequest) =>
+      processReceptionNotificationEvent(req, alerted, (alertReq) => {
+        playChime();
+        setPopup(alertReq);
+        showToast(alertReq.id);
+      });
 
     const created = makeRequest({ id: "RR-1-105", reqRoom: "room105", title: "Checkout Only" });
-    // Dispatch event + sync requests state (simulating AuthContext updating both)
-    handleNotificationEvent(created);
-    syncRequestsState([created]);
-    // Duplicate event with identical state should be ignored without resetting popup
-    handleNotificationEvent({ ...created });
+    expect(trigger(created)).toBe(true);
+    syncAlertedRequestsCache([created], alerted);
+    expect(trigger({ ...created })).toBe(false);
 
     expect(playChime).toHaveBeenCalledTimes(1);
     expect(showToast).toHaveBeenCalledTimes(1);
     expect(setPopup).toHaveBeenCalledTimes(1);
 
-    // Genuine update (minibar turned on) triggers exactly one new alert
     const updated = makeRequest({ id: "RR-1-105", reqRoom: "room105", title: "Checkout Only", miniBar: "yes" });
-    handleNotificationEvent(updated);
-    syncRequestsState([updated]);
-    handleNotificationEvent({ ...updated });
+    expect(trigger(updated)).toBe(true);
+    syncAlertedRequestsCache([updated], alerted);
+    expect(trigger({ ...updated })).toBe(false);
 
     expect(playChime).toHaveBeenCalledTimes(2);
     expect(showToast).toHaveBeenCalledTimes(2);
@@ -133,10 +95,11 @@ describe("Issue #11 — Reception alert deduplication logic", () => {
 
     // Completing and re-opening triggers one alert on re-open
     const completed = makeRequest({ id: "RR-1-105", reqRoom: "room105", status: "Completed", title: "No Active Request" });
-    syncRequestsState([completed]);
-    handleNotificationEvent(completed);
+    syncAlertedRequestsCache([completed], alerted);
+    expect(trigger(completed)).toBe(false);
+
     const reopened = makeRequest({ id: "RR-1-105", reqRoom: "room105", status: "Pending", title: "Checkout Only" });
-    handleNotificationEvent(reopened);
+    expect(trigger(reopened)).toBe(true);
 
     expect(playChime).toHaveBeenCalledTimes(3);
     expect(showToast).toHaveBeenCalledTimes(3);
@@ -144,139 +107,255 @@ describe("Issue #11 — Reception alert deduplication logic", () => {
   });
 });
 
-describe("Issue #11 — Single alert path in AuthContext and HotelOpsWorkspace", () => {
-  it("HotelOpsWorkspace removes the duplicate requests-state alert effect", () => {
-    const workspace = read(src("components", "HotelOpsWorkspace.tsx"));
-    expect(workspace).toMatch(/window\.addEventListener\("packcheck:firebase_notification", handleFirebaseNotif\)/);
-    expect(workspace).not.toMatch(/prevRequestsMapRef/);
-    expect(workspace).not.toMatch(/isInitialRequestsRef/);
-    expect(workspace).toMatch(/hasRequestAlertChanged\(req, prevAlerted\)/);
+describe("Issue #11 — Exported createHotelRequestsSnapshotHandler baseline & updates", () => {
+  function setupHandlerHarness(initialRequests: OperationalRequest[] = [], clearingRooms?: Map<string, number>) {
+    let stored = initialRequests;
+    const stateHistory: OperationalRequest[][] = [];
+    const alerts: OperationalRequest[] = [];
+    let currentTime = 1_000_000;
 
-    // Only one listener handles "🛎️ PackCheck Guest Order Received"
-    const guestOrderToastMatches = workspace.match(/PackCheck Guest Order Received/g) ?? [];
-    expect(guestOrderToastMatches).toHaveLength(1);
-  });
-
-  it("AuthContext tracks initial load per Firebase listener and uses findChangedPendingGuestRequests", () => {
-    const ctx = read(src("context", "AuthContext.tsx"));
-    expect(ctx).toMatch(/const createSnapshotHandler = \(\) => \{/);
-    expect(ctx).toMatch(/let hasLoadedInitial = false;/);
-    expect(ctx).toMatch(/if \(!data \|\| typeof data !== "object"\) \{\s*hasLoadedInitial = true;\s*return;\s*\}/);
-    expect(ctx).toMatch(/if \(!hasLoadedInitial\) \{\s*hasLoadedInitial = true;[\s\S]*?return;\s*\}/);
-    expect(ctx).toMatch(/findChangedPendingGuestRequests\(\s*synced,\s*prev,\s*clearingRoomsRef\.current\s*\)/);
-    expect(ctx).toMatch(/primaryRef,\s*createSnapshotHandler\(\)/);
-    expect(ctx).toMatch(/compactRef,\s*createSnapshotHandler\(\)/);
-    expect(ctx).not.toMatch(/initialLoadsCount/);
-  });
-});
-
-describe("Issue #11 — Initial Firebase snapshot baseline regression", () => {
-  function createTestSnapshotPipeline(initialRequests: OperationalRequest[] = []) {
-    let storedRequests = initialRequests;
-    const dispatched: OperationalRequest[] = [];
-
-    const createHandler = () => {
-      let hasLoadedInitial = false;
-
-      return (data: HotelFloorsMap | null) => {
-        if (!data || typeof data !== "object") {
-          hasLoadedInitial = true;
-          return;
-        }
-
-        const prev = storedRequests;
-        const synced = parseRoyalRitisHotelRequests(data, prev);
-        storedRequests = synced;
-
-        if (!hasLoadedInitial) {
-          hasLoadedInitial = true;
-          return;
-        }
-
-        const changed = findChangedPendingGuestRequests(synced, prev, undefined);
-        for (const req of changed) {
-          dispatched.push(req);
-        }
-      };
-    };
+    const createListenerHandler = () =>
+      createHotelRequestsSnapshotHandler({
+        getPrevRequests: () => stored,
+        saveRequests: (next) => {
+          stored = next;
+        },
+        setRequestsState: (next) => {
+          stateHistory.push(next);
+        },
+        clearingRooms,
+        onAlert: (req) => {
+          alerts.push(req);
+        },
+        now: () => currentTime,
+      });
 
     return {
-      createHandler,
-      getStoredRequests: () => storedRequests,
-      dispatched,
+      createListenerHandler,
+      getStored: () => stored,
+      stateHistory,
+      alerts,
+      setTime: (t: number) => {
+        currentTime = t;
+      },
     };
   }
 
-  it("alerts when an empty initial snapshot is followed by a populated snapshot", () => {
-    const request = makeRequest({
-      id: "RR-1-101",
-      reqFloor: 1,
-      floor: 1,
-      reqRoom: "room101",
-      title: "Checkout Only",
-      miniBar: "no",
-    });
-    expect(findChangedPendingGuestRequests([request], [], undefined)).toEqual([request]);
+  it("a. null and empty snapshots clear stale local request state and dispatch no alerts", () => {
+    const stale = makeRequest({ id: "RR-9-901", reqFloor: 9, floor: 9, reqRoom: "room901" });
+    const harness = setupHandlerHarness([stale]);
+    const handle = harness.createListenerHandler();
 
-    // Empty object initial snapshot [] -> populated snapshot [request]
-    const emptyObjectPipeline = createTestSnapshotPipeline([]);
-    const handlerA = emptyObjectPipeline.createHandler();
-    handlerA({});
-    expect(emptyObjectPipeline.getStoredRequests()).toEqual([]);
-    expect(emptyObjectPipeline.dispatched).toEqual([]);
+    handle(null);
+    expect(harness.getStored()).toEqual([]);
+    expect(harness.stateHistory[0]).toEqual([]);
+    expect(harness.alerts).toEqual([]);
 
-    handlerA({
-      "Floor 1": {
-        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
-      },
-    });
-    expect(emptyObjectPipeline.dispatched).toHaveLength(1);
-    expect(emptyObjectPipeline.dispatched[0]?.id).toBe("RR-1-101");
+    // Re-seed stale state and verify empty object / empty floor map also clears to []
+    const harnessEmptyObj = setupHandlerHarness([stale]);
+    const handleEmptyObj = harnessEmptyObj.createListenerHandler();
+    handleEmptyObj({});
+    expect(harnessEmptyObj.getStored()).toEqual([]);
+    expect(harnessEmptyObj.alerts).toEqual([]);
 
-    // Null initial snapshot -> populated snapshot [request]
-    const nullInitialPipeline = createTestSnapshotPipeline([]);
-    const handlerB = nullInitialPipeline.createHandler();
-    handlerB(null);
-    expect(nullInitialPipeline.dispatched).toEqual([]);
-
-    handlerB({
-      "Floor 1": {
-        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
-      },
-    });
-    expect(nullInitialPipeline.dispatched).toHaveLength(1);
-    expect(nullInitialPipeline.dispatched[0]?.id).toBe("RR-1-101");
+    const harnessEmptyFloor = setupHandlerHarness([stale]);
+    const handleEmptyFloor = harnessEmptyFloor.createListenerHandler();
+    handleEmptyFloor({ "Floor 1": {} });
+    expect(harnessEmptyFloor.getStored()).toEqual([]);
+    expect(harnessEmptyFloor.alerts).toEqual([]);
   });
 
-  it("treats a populated first snapshot as baseline and does not alert on repeated identical snapshots", () => {
-    const populatedSnapshot: HotelFloorsMap = {
+  it("b. empty first snapshot does not establish baseline, so first usable snapshot does not replay existing requests", () => {
+    const harness = setupHandlerHarness([makeRequest({ id: "STALE-1" })]);
+    const handle = harness.createListenerHandler();
+
+    // First snapshot is empty/null: clears stale state, does NOT complete initial load
+    handle(null);
+    expect(harness.getStored()).toEqual([]);
+    expect(harness.alerts).toEqual([]);
+
+    handle({});
+    expect(harness.getStored()).toEqual([]);
+    expect(harness.alerts).toEqual([]);
+
+    // First subsequent usable populated snapshot must establish baseline only (no alerts)
+    const baselineSnapshot: HotelFloorsMap = {
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    };
+    handle(baselineSnapshot);
+    expect(harness.getStored()).toHaveLength(1);
+    expect(harness.getStored()[0]?.id).toBe("RR-1-101");
+    expect(harness.alerts).toEqual([]);
+
+    // Next snapshot with a genuinely new request alerts once
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+        room102: { Floor: 1, Request: "Checkout & Cart Assistance", MiniBar: "yes" },
+      },
+    });
+    expect(harness.alerts).toHaveLength(1);
+    expect(harness.alerts[0]?.id).toBe("RR-1-102");
+  });
+
+  it("c & e. first usable populated snapshot establishes baseline and unchanged repeated snapshots dispatch no alerts", () => {
+    const populated: HotelFloorsMap = {
       "Floor 1": {
         room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
       },
     };
 
-    const pipeline = createTestSnapshotPipeline([]);
-    const primaryHandler = pipeline.createHandler();
-    const compactHandler = pipeline.createHandler();
+    const harness = setupHandlerHarness([]);
+    const primaryHandle = harness.createListenerHandler();
+    const compactHandle = harness.createListenerHandler();
 
-    // Populated baseline on primary and compact listeners must not alert
-    primaryHandler(populatedSnapshot);
-    compactHandler(populatedSnapshot);
-    expect(pipeline.getStoredRequests()).toHaveLength(1);
-    expect(pipeline.dispatched).toEqual([]);
+    // Isolated primary & compact handlers both treat their first usable snapshot as baseline
+    primaryHandle(populated);
+    compactHandle(populated);
+    expect(harness.getStored()).toHaveLength(1);
+    expect(harness.alerts).toEqual([]);
 
-    // Repeated identical snapshots must not dispatch alerts
-    primaryHandler(populatedSnapshot);
-    compactHandler(populatedSnapshot);
-    expect(pipeline.dispatched).toEqual([]);
+    // Repeated identical snapshots dispatch no alerts
+    primaryHandle(populated);
+    compactHandle(populated);
+    primaryHandle(populated);
+    expect(harness.alerts).toEqual([]);
+  });
 
-    // Meaningful update after baseline alerts once
-    primaryHandler({
+  it("d. later snapshot dispatches a newly created or meaningfully updated pending request once and respects mute window", () => {
+    const clearingRooms = new Map<string, number>();
+    const harness = setupHandlerHarness([], clearingRooms);
+    const handle = harness.createListenerHandler();
+
+    // Establish baseline
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(harness.alerts).toEqual([]);
+
+    // Meaningful update on existing room (minibar turns on)
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "yes" },
+      },
+    });
+    expect(harness.alerts).toHaveLength(1);
+    expect(harness.alerts[0]?.id).toBe("RR-1-101");
+    expect(harness.alerts[0]?.miniBar).toBe("yes");
+
+    // Muted room update is suppressed during mute window
+    clearingRooms.set("floor1-room102", 1_008_000);
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "yes" },
+        room102: { Floor: 1, Request: "Checkout & Cart Assistance", MiniBar: "no" },
+      },
+    });
+    expect(harness.alerts).toHaveLength(1);
+
+    // After mute expires, a new request on room103 alerts once
+    harness.setTime(1_010_000);
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "yes" },
+        room102: { Floor: 1, Request: "Checkout & Cart Assistance", MiniBar: "no" },
+        room103: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(harness.alerts).toHaveLength(2);
+    expect(harness.alerts[1]?.id).toBe("RR-1-103");
+  });
+
+  it("f. completed, cancelled, and reopened requests follow existing semantics", () => {
+    const harness = setupHandlerHarness([]);
+    const handle = harness.createListenerHandler();
+
+    // Baseline with active pending request
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(harness.alerts).toEqual([]);
+
+    // Completed in Firebase (Request: null) -> clears pending status without alerting
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: null as unknown as string, MiniBar: "no" },
+      },
+    });
+    expect(harness.getStored()[0]?.status).toBe("Completed");
+    expect(harness.alerts).toEqual([]);
+
+    // Reopened in Firebase -> alerts once
+    handle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(harness.getStored()[0]?.status).toBe("Pending");
+    expect(harness.alerts).toHaveLength(1);
+
+    // Cancelled locally -> subsequent identical Firebase snapshot preserves Cancelled and does not alert
+    const cancelledState = harness.getStored().map((r) => ({
+      ...r,
+      status: "Cancelled" as const,
+    }));
+    // Simulate local updateRequestStatus(..., "Cancelled") saving to localStorage
+    const cancelledHarness = setupHandlerHarness(cancelledState);
+    const cancelledHandle = cancelledHarness.createListenerHandler();
+    // Baseline populated load on listener
+    cancelledHandle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(cancelledHarness.getStored()[0]?.status).toBe("Cancelled");
+    expect(cancelledHarness.alerts).toEqual([]);
+
+    // Repeated snapshot while still Cancelled does not alert
+    cancelledHandle({
+      "Floor 1": {
+        room101: { Floor: 1, Request: "Checkout Only", MiniBar: "no" },
+      },
+    });
+    expect(cancelledHarness.getStored()[0]?.status).toBe("Cancelled");
+    expect(cancelledHarness.alerts).toEqual([]);
+
+    // Guest submits a new request title while Cancelled -> reopens and alerts once
+    cancelledHandle({
       "Floor 1": {
         room101: { Floor: 1, Request: "Checkout & Cart Assistance", MiniBar: "no" },
       },
     });
-    expect(pipeline.dispatched).toHaveLength(1);
-    expect(pipeline.dispatched[0]?.title).toBe("Checkout & Cart Assistance");
+    expect(cancelledHarness.getStored()[0]?.status).toBe("Pending");
+    expect(cancelledHarness.alerts).toHaveLength(1);
+    expect(hasRequestAlertChanged(cancelledHarness.alerts[0]!, cancelledState[0])).toBe(true);
+  });
+});
+
+describe("Issue #11 — Integration wiring in AuthContext and HotelOpsWorkspace", () => {
+  it("HotelOpsWorkspace uses the single packcheck:firebase_notification event path without duplicate requests effect", () => {
+    const workspace = read(src("components", "HotelOpsWorkspace.tsx"));
+    expect(workspace).toMatch(/window\.addEventListener\("packcheck:firebase_notification", handleFirebaseNotif\)/);
+    expect(workspace).toMatch(/processReceptionNotificationEvent\(/);
+    expect(workspace).toMatch(/syncAlertedRequestsCache\(/);
+    expect(workspace).not.toMatch(/prevRequestsMapRef/);
+    expect(workspace).not.toMatch(/isInitialRequestsRef/);
+
+    const guestOrderToastMatches = workspace.match(/PackCheck Guest Order Received/g) ?? [];
+    expect(guestOrderToastMatches).toHaveLength(1);
+  });
+
+  it("AuthContext uses separate createHotelRequestsSnapshotHandler instances for primary and compact listeners", () => {
+    const ctx = read(src("context", "AuthContext.tsx"));
+    expect(ctx).toMatch(/createHotelRequestsSnapshotHandler\(/);
+    expect(ctx).toMatch(/primaryRef,\s*createSnapshotHandler\(\)/);
+    expect(ctx).toMatch(/compactRef,\s*createSnapshotHandler\(\)/);
+    expect(ctx).not.toMatch(/initialLoadsCount/);
   });
 });

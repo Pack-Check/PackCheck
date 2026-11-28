@@ -22,7 +22,7 @@ import {
   getNextRequestStage
 } from "@/lib/mockDb";
 import { DEFAULT_ROYAL_RITIS_HOTEL_DATA, parseRoyalRitisHotelRequests } from "@/lib/hotelData";
-import { findChangedPendingGuestRequests } from "@/lib/receptionAlerts";
+import { createHotelRequestsSnapshotHandler } from "@/lib/receptionAlerts";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 export interface User {
@@ -167,42 +167,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribes: Array<() => void> = [];
 
     const createSnapshotHandler = () => {
-      let hasLoadedInitial = false;
-
-      return (snapshot: DataSnapshot) => {
-        const data = snapshot.val();
-        if (!data || typeof data !== "object") {
-          hasLoadedInitial = true;
-          return;
-        }
-
-        const prev = getRequests();
-        const synced = parseRoyalRitisHotelRequests(data, prev);
-        saveRequests(synced);
-        setRequestsState(synced);
-
-        if (!hasLoadedInitial) {
-          hasLoadedInitial = true;
-          // Synchronize state, but do not inspect or dispatch changed requests.
-          return;
-        }
-
-        const changedRequests = findChangedPendingGuestRequests(
-          synced,
-          prev,
-          clearingRoomsRef.current
-        );
-
-        // ONLY notify if an actual new/updated pending request was found!
-        // NEVER fall back to old, cleared, or completed requests!
-        for (const changedReq of changedRequests) {
+      const handleSnapshotData = createHotelRequestsSnapshotHandler({
+        getPrevRequests: getRequests,
+        saveRequests,
+        setRequestsState,
+        clearingRooms: clearingRoomsRef.current,
+        onAlert: (changedReq) => {
           setLatestFirebaseNotification({ ...changedReq });
           if (typeof window !== "undefined") {
             window.dispatchEvent(
               new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
             );
           }
-        }
+        },
+      });
+
+      return (snapshot: DataSnapshot) => {
+        handleSnapshotData(snapshot.val());
       };
     };
 

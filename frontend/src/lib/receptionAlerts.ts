@@ -1,3 +1,4 @@
+import { parseRoyalRitisHotelRequests, type HotelFloorsMap } from "@/lib/hotelData";
 import type { OperationalRequest } from "@/lib/mockDb";
 
 /**
@@ -68,4 +69,105 @@ export function findChangedPendingGuestRequests(
 
     return hasRequestAlertChanged(req, prevMap.get(req.id));
   });
+}
+
+export interface HotelRequestsSnapshotHandlerDeps {
+  getPrevRequests: () => OperationalRequest[];
+  saveRequests: (requests: OperationalRequest[]) => void;
+  setRequestsState: (requests: OperationalRequest[]) => void;
+  clearingRooms?: ReadonlyMap<string, number>;
+  onAlert: (req: OperationalRequest) => void;
+  now?: () => number;
+}
+
+/**
+ * Creates a Firebase RTDB snapshot processor for hotel room requests.
+ *
+ * - Empty/null or unusable snapshots clear local request state to `[]` without
+ *   marking the initial baseline complete or dispatching alerts.
+ * - The first usable populated snapshot establishes the startup baseline only
+ *   and dispatches no alerts.
+ * - Subsequent usable snapshots alert only for genuinely new, re-opened, or
+ *   meaningfully updated pending guest requests.
+ */
+export function createHotelRequestsSnapshotHandler(
+  deps: HotelRequestsSnapshotHandlerDeps
+): (data: unknown) => void {
+  let hasLoadedInitial = false;
+
+  return (data: unknown) => {
+    if (!data || typeof data !== "object") {
+      deps.saveRequests([]);
+      deps.setRequestsState([]);
+      return;
+    }
+
+    const hotelMap = data as HotelFloorsMap;
+    if (parseRoyalRitisHotelRequests(hotelMap, []).length === 0) {
+      deps.saveRequests([]);
+      deps.setRequestsState([]);
+      return;
+    }
+
+    const prev = deps.getPrevRequests();
+    const synced = parseRoyalRitisHotelRequests(hotelMap, prev);
+    deps.saveRequests(synced);
+    deps.setRequestsState(synced);
+
+    if (!hasLoadedInitial) {
+      hasLoadedInitial = true;
+      return;
+    }
+
+    const changedRequests = findChangedPendingGuestRequests(
+      synced,
+      prev,
+      deps.clearingRooms,
+      deps.now ? deps.now() : Date.now()
+    );
+
+    for (const changedReq of changedRequests) {
+      deps.onAlert(changedReq);
+    }
+  };
+}
+
+/**
+ * Deduplicates incoming Firebase reception notification events against already-alerted
+ * requests and invokes `onTrigger` at most once per genuinely new or updated request.
+ */
+export function processReceptionNotificationEvent(
+  req: OperationalRequest | null | undefined,
+  alertedRequests: Map<string, OperationalRequest>,
+  onTrigger: (req: OperationalRequest) => void
+): boolean {
+  if (!req) return false;
+
+  const prevAlerted = alertedRequests.get(req.id);
+  if (!hasRequestAlertChanged(req, prevAlerted)) return false;
+
+  alertedRequests.set(req.id, req);
+  onTrigger(req);
+  return true;
+}
+
+/**
+ * Keeps the alerted-requests cache synchronized when requests leave Pending
+ * or turn minibar off so future re-openings or minibar orders alert again.
+ */
+export function syncAlertedRequestsCache(
+  requests: OperationalRequest[],
+  alertedRequests: Map<string, OperationalRequest>
+): void {
+  if (alertedRequests.size === 0) return;
+
+  const currentById = new Map(requests.map((r) => [r.id, r]));
+  for (const [id, prevAlerted] of alertedRequests.entries()) {
+    const current = currentById.get(id);
+    if (!current || current.status !== "Pending") {
+      alertedRequests.delete(id);
+    } else if (prevAlerted.miniBar === "yes" && current.miniBar !== "yes") {
+      alertedRequests.set(id, current);
+    }
+  }
 }

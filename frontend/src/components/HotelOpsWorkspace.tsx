@@ -44,7 +44,10 @@ import { useAuth } from "@/context/AuthContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import NumericKeypadInput from "@/components/NumericKeypadInput";
 import { API_BASE_URL } from "@/lib/apiConfig";
-import { hasRequestAlertChanged } from "@/lib/receptionAlerts";
+import {
+  processReceptionNotificationEvent,
+  syncAlertedRequestsCache
+} from "@/lib/receptionAlerts";
 
 const ProductScene = dynamic(() => import("@/components/ProductScene"), {
   ssr: false,
@@ -2255,17 +2258,13 @@ export default function HotelOpsWorkspace() {
   useEffect(() => {
     const handleFirebaseNotif = (event: Event) => {
       const req = (event as CustomEvent<OperationalRequest>).detail;
-      if (!req) return;
-
-      const prevAlerted = alertedRequestsRef.current.get(req.id);
-      if (!hasRequestAlertChanged(req, prevAlerted)) return;
-
-      alertedRequestsRef.current.set(req.id, req);
-      playReceptionChime();
-      setActiveNotificationPopup(req);
-      toast.info("🛎️ PackCheck Guest Order Received", {
-        description: `${req.reqRoom ? (req.reqRoom.toLowerCase().startsWith("room") ? req.reqRoom : `Room ${req.reqRoom}`) : `Room ${req.floor}01`} (Floor ${req.reqFloor ?? req.floor ?? 1}): ${req.title || "Guest Request"}`,
-        className: "lux-toast-info"
+      processReceptionNotificationEvent(req, alertedRequestsRef.current, (alertReq) => {
+        playReceptionChime();
+        setActiveNotificationPopup(alertReq);
+        toast.info("🛎️ PackCheck Guest Order Received", {
+          description: `${alertReq.reqRoom ? (alertReq.reqRoom.toLowerCase().startsWith("room") ? alertReq.reqRoom : `Room ${alertReq.reqRoom}`) : `Room ${alertReq.floor}01`} (Floor ${alertReq.reqFloor ?? alertReq.floor ?? 1}): ${alertReq.title || "Guest Request"}`,
+          className: "lux-toast-info"
+        });
       });
     };
     window.addEventListener("packcheck:firebase_notification", handleFirebaseNotif);
@@ -2275,18 +2274,7 @@ export default function HotelOpsWorkspace() {
   // Keep alerted-request cache in sync when a request leaves Pending or turns minibar off
   // so re-opened requests alert again without re-triggering on already-seen pending state.
   useEffect(() => {
-    const alerted = alertedRequestsRef.current;
-    if (alerted.size === 0) return;
-
-    const currentById = new Map(requests.map((r) => [r.id, r]));
-    for (const [id, prevAlerted] of alerted.entries()) {
-      const current = currentById.get(id);
-      if (!current || current.status !== "Pending") {
-        alerted.delete(id);
-      } else if (prevAlerted.miniBar === "yes" && current.miniBar !== "yes") {
-        alerted.set(id, current);
-      }
-    }
+    syncAlertedRequestsCache(requests, alertedRequestsRef.current);
   }, [requests]);
 
   // Auto-dismiss floating notification pop-up after 8 seconds
