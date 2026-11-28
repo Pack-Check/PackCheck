@@ -1,0 +1,38 @@
+# =========================================================
+# PackCheck - project settings (replaces menuconfig)
+# Board: ESP32-S3 N16R8 (16 MB flash, 8 MB octal PSRAM)
+# After changing this file:  idf.py fullclean  then rebuild
+# =========================================================
+
+# ---- Target ----
+CONFIG_IDF_TARGET="esp32s3"
+
+# ---- Flash: use the full 16 MB ----
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# ---- Partition table (two OTA slots, core dump, storage) ----
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# ---- PSRAM: 8 MB octal, embedded in the chip ----
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# ---- CPU ----
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+
+# ---- Task watchdog: reboot if a watched task hangs 10 s ----
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_TASK_WDT_PANIC=y
+
+# ---- OTA safety: roll back if new firmware never confirms itself ----
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# ---- Crash dumps saved to flash for later diagnosis ----
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+
+# ---- Logging ----
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
