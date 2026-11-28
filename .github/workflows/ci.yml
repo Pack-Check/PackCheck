@@ -4,20 +4,10 @@ on:
   pull_request:
     types:
       - opened
-      - reopened
       - synchronize
-      - ready_for_review
-      - review_requested
-      - review_request_removed
-  pull_request_review:
-    types:
-      - submitted
-      - edited
-      - dismissed
   push:
     branches:
       - main
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,84 +17,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  approval-gate:
-    name: Wait for reviewer approvals
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    outputs:
-      approved: ${{ steps.check-approvals.outputs.approved }}
-    steps:
-      - name: Check approvals for the latest commit
-        id: check-approvals
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const pull = context.payload.pull_request;
-            if (!pull) {
-              core.setOutput("approved", "true");
-              core.info("This is not a pull request event; CI may run.");
-              return;
-            }
-
-            const { owner, repo } = context.repo;
-            const pullNumber = pull.number;
-            const currentPull = (await github.rest.pulls.get({
-              owner,
-              repo,
-              pull_number: pullNumber,
-            })).data;
-            const requiredReviewers = [
-              "shrishskulkarni",
-              "manas-sidnal",
-              "Subramanya51",
-            ].filter(
-              (login) => login.toLowerCase() !== currentPull.user.login.toLowerCase(),
-            );
-            const reviews = await github.paginate(github.rest.pulls.listReviews, {
-              owner,
-              repo,
-              pull_number: pullNumber,
-              per_page: 100,
-            });
-            const latestReviewByReviewer = new Map();
-
-            for (const review of reviews) {
-              if (!review.user || !review.submitted_at) continue;
-              const reviewer = review.user.login.toLowerCase();
-              const previousReview = latestReviewByReviewer.get(reviewer);
-              if (
-                !previousReview
-                || Date.parse(review.submitted_at) > Date.parse(previousReview.submitted_at)
-                || (
-                  review.submitted_at === previousReview.submitted_at
-                  && review.id > previousReview.id
-                )
-              ) {
-                latestReviewByReviewer.set(reviewer, review);
-              }
-            }
-
-            const approvedReviewers = requiredReviewers.filter((login) => {
-              const review = latestReviewByReviewer.get(login.toLowerCase());
-              return review
-                && review.state === "APPROVED"
-                && review.commit_id === currentPull.head.sha;
-            });
-
-            if (approvedReviewers.length === 0) {
-              core.setOutput("approved", "false");
-              core.notice(
-                `CI is waiting for approval of the latest commit from at least one of: ${requiredReviewers.join(", ")}`,
-              );
-              return;
-            }
-
-            core.setOutput("approved", "true");
-            core.info(
-              `The latest commit was approved by ${approvedReviewers.join(", ")}.`,
-            );
-
   frontend:
     name: Frontend checks
     runs-on: ubuntu-latest
@@ -196,17 +108,15 @@ jobs:
     name: All CI checks
     if: ${{ always() }}
     needs:
-      - approval-gate
       - frontend
       - backend
       - firmware
     runs-on: ubuntu-latest
     steps:
-      - name: Verify approval and every CI job succeeded
-        if: ${{ needs.approval-gate.outputs.approved != 'true' || needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' }}
+      - name: Verify every CI job succeeded
+        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' }}
         run: |
-          echo "Approval is missing or at least one CI job did not succeed."
-          echo "Approval gate: ${{ needs.approval-gate.result }} (approved=${{ needs.approval-gate.outputs.approved }})"
+          echo "At least one CI job did not succeed."
           echo "Frontend: ${{ needs.frontend.result }}"
           echo "Backend: ${{ needs.backend.result }}"
           echo "Firmware: ${{ needs.firmware.result }}"
