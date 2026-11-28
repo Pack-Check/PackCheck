@@ -44,6 +44,10 @@ import { useAuth } from "@/context/AuthContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import NumericKeypadInput from "@/components/NumericKeypadInput";
 import { API_BASE_URL } from "@/lib/apiConfig";
+import {
+  processReceptionNotificationEvent,
+  syncAlertedRequestsCache
+} from "@/lib/receptionAlerts";
 
 const ProductScene = dynamic(() => import("@/components/ProductScene"), {
   ssr: false,
@@ -2248,86 +2252,29 @@ export default function HotelOpsWorkspace() {
   const [notifRoom, setNotifRoom] = useState("");
   const [notifType, setNotifType] = useState("Luggage Assistance");
 
-  const prevRequestsMapRef = useRef<Map<string, OperationalRequest>>(new Map());
-  const isInitialRequestsRef = useRef(true);
+  const alertedRequestsRef = useRef<Map<string, OperationalRequest>>(new Map());
 
-  // Listen to window custom event for real-time Firebase writes
+  // Listen to window custom event for real-time Firebase writes (single source of guest-request alerts)
   useEffect(() => {
     const handleFirebaseNotif = (event: Event) => {
       const req = (event as CustomEvent<OperationalRequest>).detail;
-      if (req) {
-        const isReal =
-          req.status === "Pending" &&
-          req.title &&
-          req.title !== "No Active Request" &&
-          req.requestType !== "No Active Request" &&
-          !req.title.toLowerCase().includes("no active");
-        if (!isReal) return;
-
+      processReceptionNotificationEvent(req, alertedRequestsRef.current, (alertReq) => {
         playReceptionChime();
-        setActiveNotificationPopup(req);
+        setActiveNotificationPopup(alertReq);
         toast.info("🛎️ PackCheck Guest Order Received", {
-          description: `${req.reqRoom ? (req.reqRoom.toLowerCase().startsWith("room") ? req.reqRoom : `Room ${req.reqRoom}`) : `Room ${req.floor}01`} (Floor ${req.reqFloor ?? req.floor ?? 1}): ${req.title || "Guest Request"}`,
+          description: `${alertReq.reqRoom ? (alertReq.reqRoom.toLowerCase().startsWith("room") ? alertReq.reqRoom : `Room ${alertReq.reqRoom}`) : `Room ${alertReq.floor}01`} (Floor ${alertReq.reqFloor ?? alertReq.floor ?? 1}): ${alertReq.title || "Guest Request"}`,
           className: "lux-toast-info"
         });
-      }
+      });
     };
     window.addEventListener("packcheck:firebase_notification", handleFirebaseNotif);
     return () => window.removeEventListener("packcheck:firebase_notification", handleFirebaseNotif);
   }, []);
 
-  // Auto trigger on-screen notification pop-up whenever a new or updated pending request arrives in requests
+  // Keep alerted-request cache in sync when a request leaves Pending or turns minibar off
+  // so re-opened requests alert again without re-triggering on already-seen pending state.
   useEffect(() => {
-    if (requests.length === 0) return;
-
-    if (isInitialRequestsRef.current) {
-      const map = new Map<string, OperationalRequest>();
-      requests.forEach((r) => map.set(r.id, r));
-      prevRequestsMapRef.current = map;
-      isInitialRequestsRef.current = false;
-      return;
-    }
-
-    // Check if any request was added or updated to Pending
-    let changedReq: OperationalRequest | null = null;
-    for (const r of requests) {
-      const isRealRequest =
-        r.status === "Pending" &&
-        r.title &&
-        r.title !== "No Active Request" &&
-        r.requestType !== "No Active Request" &&
-        !r.title.toLowerCase().includes("no active");
-      if (!isRealRequest) continue;
-
-      const prev = prevRequestsMapRef.current.get(r.id);
-      if (!prev) {
-        changedReq = r;
-        break;
-      } else if (
-        r.status === "Pending" &&
-        prev.cartId === r.cartId &&
-        prev.actionState === r.actionState &&
-        ((prev.title !== r.title && r.title !== "No Active Request") ||
-          (prev.miniBar !== r.miniBar && r.miniBar === "yes") ||
-          (prev.status !== r.status && r.status === "Pending"))
-      ) {
-        changedReq = r;
-        break;
-      }
-    }
-
-    if (changedReq) {
-      playReceptionChime();
-      setActiveNotificationPopup(changedReq);
-      toast.info("🛎️ PackCheck Guest Order Received", {
-        description: `${changedReq.reqRoom ? (changedReq.reqRoom.toLowerCase().startsWith("room") ? changedReq.reqRoom : `Room ${changedReq.reqRoom}`) : `Room ${changedReq.floor}01`} (Floor ${changedReq.reqFloor ?? changedReq.floor ?? 1}): ${changedReq.title || "Guest Request"}`,
-        className: "lux-toast-info"
-      });
-    }
-
-    const updatedMap = new Map<string, OperationalRequest>();
-    requests.forEach((r) => updatedMap.set(r.id, r));
-    prevRequestsMapRef.current = updatedMap;
+    syncAlertedRequestsCache(requests, alertedRequestsRef.current);
   }, [requests]);
 
   // Auto-dismiss floating notification pop-up after 8 seconds

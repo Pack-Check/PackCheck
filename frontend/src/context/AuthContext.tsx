@@ -22,6 +22,7 @@ import {
   getNextRequestStage
 } from "@/lib/mockDb";
 import { DEFAULT_ROYAL_RITIS_HOTEL_DATA, parseRoyalRitisHotelRequests } from "@/lib/hotelData";
+import { createAliasCoordinator } from "@/lib/receptionAlerts";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 export interface User {
@@ -164,74 +165,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const primaryKey = trimmedName.replace(/[\.\#\$\[\]]/g, "");
     const compactKey = primaryKey.replace(/\s+/g, "");
     const unsubscribes: Array<() => void> = [];
-    let initialLoadsCount = 0;
 
-    const handleSnapshot = (snapshot: DataSnapshot) => {
-      const data = snapshot.val();
-      if (data && typeof data === "object") {
-        const prev = getRequests();
-        const synced = parseRoyalRitisHotelRequests(data, prev);
-        saveRequests(synced);
-        setRequestsState(synced);
+    const usesCompact = compactKey && compactKey !== primaryKey;
+    const sourceCount = usesCompact ? 2 : 1;
 
-        // If a new write happens in Firebase after the initial subscription load
-        if (initialLoadsCount > 0) {
-          const now = Date.now();
-          const prevMap = new Map(prev.map((p) => [p.id, p]));
-          const changedReq = synced.find((s) => {
-            // 1. Must be an active, Pending request
-            if (s.status !== "Pending") return false;
-
-            // 2. Must not be empty or cleared (writing null)
-            if (
-              !s.title ||
-              s.title === "No Active Request" ||
-              s.requestType === "No Active Request" ||
-              s.title.toLowerCase().includes("no active")
-            ) {
-              return false;
-            }
-
-            // 3. Must not be a room that was recently cleared or completed by staff
-            const cleanRoom = (s.reqRoom || "").trim().toLowerCase().replace(/^room/i, "");
-            const roomKey = `floor${s.reqFloor ?? s.floor}-room${cleanRoom}`;
-            const mutedUntil = clearingRoomsRef.current.get(roomKey);
-            if (mutedUntil && now < mutedUntil) {
-              return false;
-            }
-
-            // 4. Must be genuinely new or updated with an active guest order
-            const p = prevMap.get(s.id);
-            if (!p) return true; // Brand new incoming request from guest
-            if (p.status !== "Pending") return true; // Re-opened request
-
-            // Check if guest updated the request title or ordered minibar
-            const titleChanged = p.title !== s.title && s.title !== "No Active Request";
-            const miniBarTurnedOn = p.miniBar !== s.miniBar && s.miniBar === "yes";
-            return titleChanged || miniBarTurnedOn;
-          });
-
-          // ONLY notify if an actual new/updated pending request was found!
-          // NEVER fall back to old, cleared, or completed requests!
-          if (changedReq) {
-            setLatestFirebaseNotification({ ...changedReq });
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(
-                new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
-              );
-            }
-          }
+    const coordinator = createAliasCoordinator({
+      sourceCount,
+      saveRequests,
+      setRequestsState,
+      clearingRooms: clearingRoomsRef.current,
+      onAlert: (changedReq) => {
+        setLatestFirebaseNotification({ ...changedReq });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
+          );
         }
+      },
+    });
 
-        initialLoadsCount++;
-      }
+    const makeFirebaseHandler = (aliasIndex: number) => {
+      const handle = coordinator.createAliasHandler(aliasIndex);
+      return (snapshot: DataSnapshot) => handle(snapshot.val());
     };
 
-    // Connect to Firebase Hotels -> "that hotel"
+    // Connect to Firebase Hotels -> primary hotel key
     const primaryRef = ref(rtdb, `Hotels/${primaryKey}`);
     const primaryListener = onValue(
       primaryRef,
-      handleSnapshot,
+      makeFirebaseHandler(0),
       (error) => {
         console.warn(`Hotels/${primaryKey} RTDB read error, using local dataset:`, error);
       }
@@ -239,11 +201,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     unsubscribes.push(() => off(primaryRef, "value", primaryListener));
 
     // Also connect to compact key without spaces if different (e.g. Royal Ritis vs RoyalRitis)
-    if (compactKey && compactKey !== primaryKey) {
+    if (usesCompact) {
       const compactRef = ref(rtdb, `Hotels/${compactKey}`);
       const compactListener = onValue(
         compactRef,
-        handleSnapshot,
+        makeFirebaseHandler(1),
         (error) => {
           console.warn(`Hotels/${compactKey} RTDB read error, using local dataset:`, error);
         }
