@@ -11,9 +11,10 @@
  *           - A sensor that sees NOTHING when empty is recorded as
  *             NO_TARGET instead of failing (v1 required both to see
  *             a surface). A flickering sensor fails with its name.
- *           - Tilt check at boot: if the board is now tilted more
- *             than TILT_TOLERANCE vs. calibration time, the sensor
- *             mounting has probably moved -> recalibration needed.
+ *           - Tilt check at boot AND while running (app decides when:
+ *             cart still, no task): board tilted more than
+ *             TILT_TOLERANCE vs. calibration time = sensor mounting
+ *             has probably moved -> recalibration needed.
  *             (v1 used 100 deg, which could never trigger.)
  * ========================================================= */
 #pragma once
@@ -42,10 +43,17 @@ bool is_valid();
 bool start();                // begin a new calibration (cart empty + still)
 Result update();             // call every ~10 ms; Done/Failed reported once
 bool running();
+const char* last_error();    // reason of the last failure (short, for the screen)
 int  progress_percent();
 
-// Check saved tilt vs. now; invalidates if moved. Call once the
-// motion service has settled (a few seconds after boot).
+// Tilt vs. calibration time.
+//   tilt_ok()            : true if within TILT_TOLERANCE (no side effects);
+//                          optional outputs = current differences (deg)
+//   invalidate_for_tilt(): mark calibration invalid (saved), logs why
+//   check_tilt()         : boot check = tilt_ok() + invalidate if not
+// Only meaningful while the cart is still (gravity must be clean).
+bool tilt_ok(float* pitch_diff = nullptr, float* roll_diff = nullptr);
+void invalidate_for_tilt();
 bool check_tilt();
 
 } // namespace calibration

@@ -11,6 +11,7 @@
 #include "services/tof.h"
 #include "services/calibration.h"
 #include "services/occupancy.h"
+#include "ui/ui.h"
 #include "core/clock.h"
 
 #include "freertos/FreeRTOS.h"
@@ -60,14 +61,56 @@ void print_cal_readout()
 }
 
 // ---------------------------------------------------------
+// SECTION: Which page to show when nothing special is going on
+// ---------------------------------------------------------
+bool s_sensor_fault = false;
+bool s_position_changed = false;
+
+void show_rest_page()
+{
+    if (s_sensor_fault)                ui::show_sensor_fault("Distance sensors not responding");
+    else if (!calibration::is_valid()) ui::show_needs_calibration(s_position_changed);
+    else                               ui::show_home();
+}
+
+// ---------------------------------------------------------
 // SECTION: TEST MAPPING (temporary, until the task logic step)
-//   ACCEPT            click      -> start/stop task alert
-//   DISPLAY_WAKE      click      -> confirm beep
-//                     long press -> DIAG: buzzer pin held HIGH until release
-//   WIFI_SETUP        click      -> error beep
-//                     long press -> fuel gauge quick-start
+//   ACCEPT       click on Home    -> fake NEW REQUEST + alert
+//                click on Request -> accept (task page, alert off)
+//                click on Task    -> fake completion
+//   DISPLAY_WAKE click      -> screen on (restarts the 30 s timer)
+//                long press -> DIAG: buzzer pin held HIGH until release
+//   WIFI_SETUP   click      -> fake Wi-Fi icon + floor number change
+//                long press -> fuel gauge quick-start
 //   CALIBRATION / CALIBRATION_PAGE -> calibration mode (see above)
 // ---------------------------------------------------------
+const ui::TaskInfo TEST_TASK = { 4, "412", "Check-out" };
+int s_test_floor = -1;
+
+void handle_accept()
+{
+    switch (ui::page()) {
+        case ui::Page::Home:
+            ESP_LOGI(TAG, "TEST: fake new request");
+            ui::show_request(TEST_TASK);
+            buzzer::play(buzzer::Pattern::TaskAlert);
+            break;
+        case ui::Page::Request:
+            ESP_LOGI(TAG, "Request accepted");
+            buzzer::stop();
+            buzzer::play(buzzer::Pattern::Confirm);
+            ui::show_task(TEST_TASK);
+            break;
+        case ui::Page::Task:
+            ESP_LOGI(TAG, "TEST: fake task completion");
+            buzzer::play(buzzer::Pattern::Confirm);
+            ui::show_completed();
+            break;
+        default:
+            break;
+    }
+}
+
 void handle_button(const buttons::Event& ev)
 {
     if (ev.type == buttons::Type::Released) {
@@ -85,19 +128,23 @@ void handle_button(const buttons::Event& ev)
 
     switch (ev.id) {
         case Id::Accept:
-            if (ev.type == Type::Click) {
-                if (buzzer::current() == Pattern::TaskAlert) buzzer::stop();
-                else                                         buzzer::play(Pattern::TaskAlert);
-            }
+            if (ev.type == Type::Click) handle_accept();
             break;
 
         case Id::DisplayWake:
-            if (ev.type == Type::Click)     buzzer::play(Pattern::Confirm);
+            if (ev.type == Type::Click)     ui::wake();
             if (ev.type == Type::LongPress) buzzer::force(true);
             break;
 
         case Id::WifiSetup:
-            if (ev.type == Type::Click)     buzzer::play(Pattern::Error);
+            if (ev.type == Type::Click) {
+                s_test_floor = s_test_floor >= 9 ? -1 : s_test_floor + 1;
+                ui::set_floor(s_test_floor);
+                ui::set_wifi(s_test_floor % 2 == 0);
+                ui::wake();
+                ESP_LOGI(TAG, "TEST: floor %d, Wi-Fi icon %s", s_test_floor,
+                         s_test_floor % 2 == 0 ? "on" : "off");
+            }
             if (ev.type == Type::LongPress) battery::quick_start();
             break;
 
@@ -105,11 +152,17 @@ void handle_button(const buttons::Event& ev)
             if (ev.type == Type::LongPress && !s_cal_mode) {
                 s_cal_mode = true;
                 buzzer::play(Pattern::Confirm);
+                ui::show_calibration();
                 ESP_LOGI(TAG, "CALIBRATION MODE ON (click CALIBRATION to calibrate, "
                               "click CALIBRATION_PAGE to exit)");
             } else if (ev.type == Type::Click && s_cal_mode) {
+                if (calibration::running()) {
+                    ESP_LOGW(TAG, "Wait for calibration to finish");
+                    break;
+                }
                 s_cal_mode = false;
                 ESP_LOGI(TAG, "CALIBRATION MODE OFF");
+                show_rest_page();
             }
             break;
 
@@ -125,6 +178,64 @@ void handle_button(const buttons::Event& ev)
 
         default:
             break;
+    }
+}
+
+// ---------------------------------------------------------
+// SECTION: Running tilt check (sensor mounting moved?)
+//   Judged only when gravity is clean and nobody depends on the
+//   cart right now:
+//     - calibrated, not in calibration mode
+//     - cart STATIONARY for TILT_SETTLE_MS
+//     - no request / task / completed page on screen
+//   Tilt must stay beyond the limit for TILT_HOLD_MS (ramps, a
+//   bump while parking) before calibration is invalidated.
+//   Total after a real change: ~3 s stop delay + 5 s + 10 s.
+// ---------------------------------------------------------
+constexpr uint32_t TILT_CHECK_EVERY_MS = 500;
+constexpr uint32_t TILT_SETTLE_MS      = 5000;
+constexpr uint32_t TILT_HOLD_MS        = 10000;
+
+uint32_t s_still_since    = 0;
+uint32_t s_tilt_bad_since = 0;     // 0 = tilt currently OK
+uint32_t s_tilt_last      = 0;
+
+void monitor_tilt()
+{
+    uint32_t now = clock_ms::now();
+    if (!clock_ms::elapsed(s_tilt_last, TILT_CHECK_EVERY_MS)) return;
+    s_tilt_last = now;
+
+    ui::Page p = ui::page();
+    bool busy = p == ui::Page::Request || p == ui::Page::Task || p == ui::Page::Completed;
+    bool still = motion::state() == motion::State::Stationary;
+
+    if (!still) s_still_since = now;
+    if (!calibration::is_valid() || s_cal_mode || calibration::running() || busy ||
+        !still || (now - s_still_since) < TILT_SETTLE_MS) {
+        s_tilt_bad_since = 0;
+        return;
+    }
+
+    float dp = 0, dr = 0;
+    if (calibration::tilt_ok(&dp, &dr)) {
+        if (s_tilt_bad_since) ESP_LOGI(TAG, "Tilt back within limit");
+        s_tilt_bad_since = 0;
+        return;
+    }
+    if (!s_tilt_bad_since) {
+        s_tilt_bad_since = now;
+        ESP_LOGW(TAG, "Tilt beyond limit (pitch diff %.1f, roll diff %.1f), confirming for %lu s",
+                 dp, dr, (unsigned long)(TILT_HOLD_MS / 1000));
+        return;
+    }
+    if ((now - s_tilt_bad_since) >= TILT_HOLD_MS) {
+        s_tilt_bad_since = 0;
+        calibration::invalidate_for_tilt();
+        occupancy::reset();
+        s_position_changed = true;
+        buzzer::play(buzzer::Pattern::Error);
+        show_rest_page();
     }
 }
 
@@ -155,9 +266,12 @@ void app_loop(void*)
         switch (calibration::update()) {
             case calibration::Result::Done:
                 occupancy::reset();
+                s_position_changed = false;
+                ui::set_calibration_result(true, "");
                 buzzer::play(buzzer::Pattern::Confirm);
                 break;
             case calibration::Result::Failed:
+                ui::set_calibration_result(false, calibration::last_error());
                 buzzer::play(buzzer::Pattern::Error);
                 break;
             default:
@@ -173,8 +287,14 @@ void app_loop(void*)
         // One-time mounting check once motion has settled (3 s after start)
         if (!s_tilt_checked && clock_ms::elapsed(s_loop_start, 3000)) {
             s_tilt_checked = true;
-            if (calibration::is_valid() && !calibration::check_tilt()) occupancy::reset();
+            if (calibration::is_valid() && !calibration::check_tilt()) {
+                occupancy::reset();
+                s_position_changed = true;
+                if (!s_cal_mode) show_rest_page();
+            }
         }
+
+        if (s_tilt_checked) monitor_tilt();
 
         if (s_cal_mode && clock_ms::elapsed(s_cal_last_print, CAL_PRINT_MS)) {
             s_cal_last_print = clock_ms::now();
@@ -199,6 +319,9 @@ void app_loop(void*)
             handle_button(ev);
         }
 
+        // 4. Screen (drawing itself happens in the UI task)
+        ui::update();
+
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TICK_MS));
     }
 }
@@ -210,6 +333,7 @@ namespace app_task {
 bool start()
 {
     bool ok = true;
+    ok &= ui::init();               // first: logo on screen while the rest starts
     ok &= buttons::init();
     ok &= buzzer::init();
 
@@ -218,14 +342,19 @@ bool start()
         i2c_bus::scan_and_log();
         ok &= motion::init();
         ok &= battery::init();
-        ok &= tof::init();
+        if (!tof::init()) {
+            ok = false;
+            s_sensor_fault = true;
+        }
         calibration::init();
         occupancy::init();
         ESP_LOGI(TAG, "I2C devices after TOF setup (expect 0x29 and 0x30 too):");
         i2c_bus::scan_and_log();
     } else {
         ok = false;
+        s_sensor_fault = true;
     }
+    show_rest_page();               // shown once the logo time is over
     if (!ok) {
         ESP_LOGE(TAG, "Some drivers failed to start (see errors above)");
         // Continue anyway: a broken button must not stop the cart.

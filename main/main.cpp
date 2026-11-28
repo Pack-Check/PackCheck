@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 6 - + calibration and occupancy (bags loaded / unloaded)
+ * Step    : 7 - + display (TFT on hardware SPI, pages, power control)
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.

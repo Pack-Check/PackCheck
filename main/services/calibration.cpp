@@ -73,11 +73,15 @@ int median_of(int* v, int n)
     return v[n / 2];
 }
 
-calibration::Result fail(const char* why)
+const char* s_last_error = "";
+
+// why = short sentence for the screen, hint = extra detail for the log
+calibration::Result fail(const char* why, const char* hint = "")
 {
     s_running = false;
-    ESP_LOGE(TAG, "CALIBRATION FAILED: %s (TOF1 %d, TOF2 %d valid of %d)",
-             why, s_n1, s_n2, s_slots);
+    s_last_error = why;
+    ESP_LOGE(TAG, "CALIBRATION FAILED: %s%s (TOF1 %d, TOF2 %d valid of %d)",
+             why, hint, s_n1, s_n2, s_slots);
     return calibration::Result::Failed;
 }
 
@@ -100,6 +104,7 @@ bool init()
 Data get()      { return s_data; }
 bool is_valid() { return s_data.valid; }
 bool running()  { return s_running; }
+const char* last_error() { return s_last_error; }
 int  progress_percent() { return s_running ? (s_slots * 100) / SAMPLES : 0; }
 
 bool start()
@@ -108,6 +113,7 @@ bool start()
     s_running = true;
     s_slots = s_n1 = s_n2 = 0;
     s_started = s_last_sample = clock_ms::now();
+    s_last_error = "";
     ESP_LOGI(TAG, "CALIBRATION STARTED: keep the cart EMPTY and STILL (~5 s)");
     return true;
 }
@@ -120,14 +126,14 @@ Result update()
     if (!s_running) return Result::None;
     uint32_t now = clock_ms::now();
 
-    if ((now - s_started) > MAX_DURATION_MS) return fail("timeout, sensors not giving valid readings");
-    if (motion::state() == motion::State::Moving) return fail("cart moved");
+    if ((now - s_started) > MAX_DURATION_MS) return fail("Sensors give no readings", " (timeout)");
+    if (motion::state() == motion::State::Moving) return fail("Cart moved, keep it still");
     if ((now - s_last_sample) < SAMPLE_EVERY_MS) return Result::Running;
     s_last_sample = now;
 
     tof::Reading a = tof::get(tof::Id::Tof1);
     tof::Reading b = tof::get(tof::Id::Tof2);
-    if (!a.ok && !b.ok) return fail("both sensors are down");
+    if (!a.ok && !b.ok) return fail("Both sensors not working");
 
     if (a.ok && a.raw_mm > 0 && a.raw_mm < MAX_VALID_MM) s_buf1[s_n1++] = a.raw_mm;
     if (b.ok && b.raw_mm > 0 && b.raw_mm < MAX_VALID_MM) s_buf2[s_n2++] = b.raw_mm;
@@ -150,9 +156,9 @@ Result update()
     int t1 = 0, t2 = 0;
     bool ok1 = decide(s_buf1, s_n1, a.ok, "TOF1", t1);
     bool ok2 = decide(s_buf2, s_n2, b.ok, "TOF2", t2);
-    if (!ok1 || !ok2) return fail("unstable readings");
+    if (!ok1 || !ok2) return fail("Unstable readings, check sensors");
     if (t1 == calibration::NO_TARGET && t2 == calibration::NO_TARGET) {
-        return fail("neither sensor sees the cart: check sensor direction");
+        return fail("Neither sensor sees the cart", ": check sensor direction");
     }
 
     s_running = false;
@@ -173,21 +179,38 @@ Result update()
 }
 
 // ---------------------------------------------------------
-// SECTION: Mounting check
+// SECTION: Mounting check (tilt vs. calibration time)
 // ---------------------------------------------------------
-bool check_tilt()
+bool tilt_ok(float* pitch_diff, float* roll_diff)
 {
-    if (!s_data.valid) return false;
+    if (!s_data.valid) return true;
     float pitch, roll;
     if (!motion::tilt(pitch, roll)) return true;   // no data: don't judge
 
     float dp = fabsf(pitch - s_data.pitch_deg);
     float dr = fabsf(roll - s_data.roll_deg);
-    if (dp > TILT_TOLERANCE || dr > TILT_TOLERANCE) {
-        ESP_LOGW(TAG, "Board tilt changed (pitch %.1f->%.1f, roll %.1f->%.1f): "
-                      "recalibration required", s_data.pitch_deg, pitch, s_data.roll_deg, roll);
-        s_data.valid = false;
-        save();
+    if (pitch_diff) *pitch_diff = dp;
+    if (roll_diff)  *roll_diff  = dr;
+    return dp <= TILT_TOLERANCE && dr <= TILT_TOLERANCE;
+}
+
+void invalidate_for_tilt()
+{
+    if (!s_data.valid) return;
+    float pitch = 0, roll = 0;
+    motion::tilt(pitch, roll);
+    ESP_LOGW(TAG, "Board tilt changed (pitch %.1f->%.1f, roll %.1f->%.1f): "
+                  "recalibration required", s_data.pitch_deg, pitch, s_data.roll_deg, roll);
+    s_data.valid = false;
+    save();
+}
+
+bool check_tilt()
+{
+    if (!s_data.valid) return false;
+    float dp = 0, dr = 0;
+    if (!tilt_ok(&dp, &dr)) {
+        invalidate_for_tilt();
         return false;
     }
     ESP_LOGI(TAG, "Tilt check OK (pitch diff %.1f, roll diff %.1f)", dp, dr);
