@@ -16,6 +16,10 @@ spring:
       hibernate:
         format_sql: ${JPA_FORMAT_SQL:false}
 
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 0
+
   security:
     oauth2:
       client:
