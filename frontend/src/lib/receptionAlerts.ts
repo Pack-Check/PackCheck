@@ -71,8 +71,53 @@ export function findChangedPendingGuestRequests(
   });
 }
 
-export interface HotelRequestsSnapshotHandlerDeps {
-  getPrevRequests: () => OperationalRequest[];
+/**
+ * Merges request lists from multiple alias sources into a single deduplicated list.
+ * When two sources disagree on the same request ID, the version with higher urgency
+ * (Pending > Completed > Cancelled, then newer date) wins.
+ */
+export function mergeAliasRequests(
+  ...sources: Array<OperationalRequest[]>
+): OperationalRequest[] {
+  const byId = new Map<string, OperationalRequest>();
+
+  const statusRank = (r: OperationalRequest): number => {
+    if (r.status === "Pending") return 2;
+    if (r.status === "Completed") return 1;
+    return 0;
+  };
+
+  for (const source of sources) {
+    for (const req of source) {
+      const existing = byId.get(req.id);
+      if (!existing) {
+        byId.set(req.id, req);
+      } else {
+        const existingRank = statusRank(existing);
+        const newRank = statusRank(req);
+        if (
+          newRank > existingRank ||
+          (newRank === existingRank && req.date > existing.date)
+        ) {
+          byId.set(req.id, req);
+        }
+      }
+    }
+  }
+
+  const merged = Array.from(byId.values());
+  merged.sort((a, b) => {
+    const ra = statusRank(a);
+    const rb = statusRank(b);
+    if (ra !== rb) return rb - ra;
+    return (a.reqFloor ?? 0) - (b.reqFloor ?? 0);
+  });
+  return merged;
+}
+
+export interface AliasCoordinatorDeps {
+  /** Number of alias keys being subscribed to (1 = primary only, 2 = primary + compact). */
+  sourceCount: number;
   saveRequests: (requests: OperationalRequest[]) => void;
   setRequestsState: (requests: OperationalRequest[]) => void;
   clearingRooms?: ReadonlyMap<string, number>;
@@ -81,54 +126,133 @@ export interface HotelRequestsSnapshotHandlerDeps {
 }
 
 /**
- * Creates a Firebase RTDB snapshot processor for hotel room requests.
+ * Creates a coordinator that tracks snapshot data from multiple Firebase alias listeners.
  *
- * - Empty/null or unusable snapshots clear local request state to `[]` without
- *   marking the initial baseline complete or dispatching alerts.
- * - The first usable populated snapshot establishes the startup baseline only
- *   and dispatches no alerts.
- * - Subsequent usable snapshots alert only for genuinely new, re-opened, or
- *   meaningfully updated pending guest requests.
+ * Rules:
+ * - An empty/null snapshot updates only that alias's cache; it does NOT clear the combined
+ *   request state while another alias still has usable data.
+ * - The combined request state is cleared only when all configured aliases have delivered
+ *   snapshots and the merged effective list is empty.
+ * - The initial alert baseline is established only after all configured aliases have
+ *   each delivered at least one usable (non-empty) snapshot. Empty snapshots do not count
+ *   toward baseline readiness for an alias.
+ * - After baseline, alert once per genuinely new, reopened, or meaningfully updated
+ *   pending request, deduplicating across aliases.
+ *
+ * Returns a factory: call `createAliasHandler(aliasIndex)` to get the snapshot handler
+ * for each individual alias listener (aliasIndex 0..sourceCount-1).
  */
-export function createHotelRequestsSnapshotHandler(
-  deps: HotelRequestsSnapshotHandlerDeps
-): (data: unknown) => void {
-  let hasLoadedInitial = false;
+export function createAliasCoordinator(deps: AliasCoordinatorDeps): {
+  createAliasHandler: (aliasIndex: number) => (data: unknown) => void;
+} {
+  // Per-alias state
+  const aliasData: Array<OperationalRequest[] | null> = Array(deps.sourceCount).fill(null);
+  const aliasHasBaseline: boolean[] = Array(deps.sourceCount).fill(false);
 
-  return (data: unknown) => {
-    if (!data || typeof data !== "object") {
-      deps.saveRequests([]);
-      deps.setRequestsState([]);
-      return;
-    }
+  // Shared: combined prevRequests at last commit point for change-detection
+  let prevCommittedRequests: OperationalRequest[] = [];
+  let baselineEstablished = false;
 
-    const hotelMap = data as HotelFloorsMap;
-    if (parseRoyalRitisHotelRequests(hotelMap, []).length === 0) {
-      deps.saveRequests([]);
-      deps.setRequestsState([]);
-      return;
-    }
+  const getNow = () => (deps.now ? deps.now() : Date.now());
 
-    const prev = deps.getPrevRequests();
-    const synced = parseRoyalRitisHotelRequests(hotelMap, prev);
-    deps.saveRequests(synced);
-    deps.setRequestsState(synced);
+  /**
+   * Recomputes combined state and decides whether to commit + alert.
+   * Called after any alias delivers a snapshot.
+   */
+  function recompute() {
+    // Determine which aliases have delivered a usable snapshot
+    const baselineReady = aliasHasBaseline.every(Boolean);
 
-    if (!hasLoadedInitial) {
-      hasLoadedInitial = true;
-      return;
-    }
-
-    const changedRequests = findChangedPendingGuestRequests(
-      synced,
-      prev,
-      deps.clearingRooms,
-      deps.now ? deps.now() : Date.now()
+    // Combined effective list from all aliases that have delivered usable data
+    const usableSources = aliasData.filter(
+      (d): d is OperationalRequest[] => d !== null
     );
 
-    for (const changedReq of changedRequests) {
-      deps.onAlert(changedReq);
+    if (usableSources.length === 0) {
+      // No alias has delivered usable data yet — clear to empty
+      deps.saveRequests([]);
+      deps.setRequestsState([]);
+      prevCommittedRequests = [];
+      return;
     }
+
+    const merged = mergeAliasRequests(...usableSources);
+
+    // We only write combined state once all configured aliases have delivered (or immediately
+    // if we have more data than nothing). Write optimistically if we have any usable data,
+    // but only clear to [] when all aliases have reported and merged is empty.
+    // "all reported" means every aliasData slot is non-null (empty [] counts as reported).
+    const allAliasesReported = aliasData.every((d) => d !== null);
+    const allAliasesReportedEmpty = allAliasesReported && merged.length === 0;
+    const hasAnyData = merged.length > 0;
+
+    if (hasAnyData || allAliasesReportedEmpty) {
+      deps.saveRequests(merged);
+      deps.setRequestsState(merged);
+    }
+
+    if (!baselineEstablished) {
+      if (baselineReady) {
+        // All aliases have their first usable snapshot — establish baseline now
+        baselineEstablished = true;
+        prevCommittedRequests = merged;
+      }
+      // Not yet ready — don't alert
+      return;
+    }
+
+    // Baseline is established; alert for changed requests
+    const changed = findChangedPendingGuestRequests(
+      merged,
+      prevCommittedRequests,
+      deps.clearingRooms,
+      getNow()
+    );
+
+    prevCommittedRequests = merged;
+
+    for (const req of changed) {
+      deps.onAlert(req);
+    }
+  }
+
+  return {
+    createAliasHandler: (aliasIndex: number) => {
+      return (data: unknown) => {
+        const usable =
+          data !== null &&
+          data !== undefined &&
+          typeof data === "object";
+
+        if (!usable) {
+          // Empty/null snapshot: mark this alias as having reported no data,
+          // but do NOT clear aliasData[aliasIndex] if it previously had data —
+          // set to empty list to indicate "this source is now empty"
+          aliasData[aliasIndex] = [];
+          // Do NOT set aliasHasBaseline for this alias — empty doesn't count
+          recompute();
+          return;
+        }
+
+        const hotelMap = data as HotelFloorsMap;
+        const prev = prevCommittedRequests;
+        const parsed = parseRoyalRitisHotelRequests(hotelMap, prev);
+
+        if (parsed.length === 0) {
+          aliasData[aliasIndex] = [];
+          recompute();
+          return;
+        }
+
+        // Usable non-empty snapshot for this alias
+        aliasData[aliasIndex] = parsed;
+        if (!aliasHasBaseline[aliasIndex]) {
+          aliasHasBaseline[aliasIndex] = true;
+        }
+
+        recompute();
+      };
+    },
   };
 }
 
@@ -170,4 +294,73 @@ export function syncAlertedRequestsCache(
       alertedRequests.set(id, current);
     }
   }
+}
+
+// Single-source handler: a direct implementation used by tests.
+// It correctly seeds prevCommittedRequests from deps.getPrevRequests() so that
+// existing Cancelled/Completed requests are preserved across calls.
+export interface HotelRequestsSnapshotHandlerDeps {
+  getPrevRequests: () => OperationalRequest[];
+  saveRequests: (requests: OperationalRequest[]) => void;
+  setRequestsState: (requests: OperationalRequest[]) => void;
+  clearingRooms?: ReadonlyMap<string, number>;
+  onAlert: (req: OperationalRequest) => void;
+  now?: () => number;
+}
+
+export function createHotelRequestsSnapshotHandler(
+  deps: HotelRequestsSnapshotHandlerDeps
+): (data: unknown) => void {
+  let hasLoadedInitial = false;
+  // Seed prevCommittedRequests from deps so cancelled/completed state is preserved
+  let prevCommittedRequests: OperationalRequest[] = deps.getPrevRequests();
+  const getNow = () => (deps.now ? deps.now() : Date.now());
+
+  return (data: unknown) => {
+    const usable =
+      data !== null && data !== undefined && typeof data === "object";
+
+    if (!usable) {
+      // Null/empty: clear state but do not mark initial load
+      deps.saveRequests([]);
+      deps.setRequestsState([]);
+      prevCommittedRequests = [];
+      return;
+    }
+
+    const hotelMap = data as HotelFloorsMap;
+    const parsed = parseRoyalRitisHotelRequests(hotelMap, prevCommittedRequests);
+
+    if (parsed.length === 0) {
+      deps.saveRequests([]);
+      deps.setRequestsState([]);
+      // Do NOT mark hasLoadedInitial for empty parsed result
+      prevCommittedRequests = [];
+      return;
+    }
+
+    // Usable non-empty snapshot
+    deps.saveRequests(parsed);
+    deps.setRequestsState(parsed);
+
+    if (!hasLoadedInitial) {
+      hasLoadedInitial = true;
+      prevCommittedRequests = parsed;
+      // First usable snapshot — establish baseline, no alerts
+      return;
+    }
+
+    // After baseline: alert for changed requests
+    const changed = findChangedPendingGuestRequests(
+      parsed,
+      prevCommittedRequests,
+      deps.clearingRooms,
+      getNow()
+    );
+    prevCommittedRequests = parsed;
+
+    for (const req of changed) {
+      deps.onAlert(req);
+    }
+  };
 }

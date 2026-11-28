@@ -22,7 +22,7 @@ import {
   getNextRequestStage
 } from "@/lib/mockDb";
 import { DEFAULT_ROYAL_RITIS_HOTEL_DATA, parseRoyalRitisHotelRequests } from "@/lib/hotelData";
-import { createHotelRequestsSnapshotHandler } from "@/lib/receptionAlerts";
+import { createAliasCoordinator } from "@/lib/receptionAlerts";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 export interface User {
@@ -166,32 +166,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const compactKey = primaryKey.replace(/\s+/g, "");
     const unsubscribes: Array<() => void> = [];
 
-    const createSnapshotHandler = () => {
-      const handleSnapshotData = createHotelRequestsSnapshotHandler({
-        getPrevRequests: getRequests,
-        saveRequests,
-        setRequestsState,
-        clearingRooms: clearingRoomsRef.current,
-        onAlert: (changedReq) => {
-          setLatestFirebaseNotification({ ...changedReq });
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
-            );
-          }
-        },
-      });
+    const usesCompact = compactKey && compactKey !== primaryKey;
+    const sourceCount = usesCompact ? 2 : 1;
 
-      return (snapshot: DataSnapshot) => {
-        handleSnapshotData(snapshot.val());
-      };
+    const coordinator = createAliasCoordinator({
+      sourceCount,
+      saveRequests,
+      setRequestsState,
+      clearingRooms: clearingRoomsRef.current,
+      onAlert: (changedReq) => {
+        setLatestFirebaseNotification({ ...changedReq });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("packcheck:firebase_notification", { detail: changedReq })
+          );
+        }
+      },
+    });
+
+    const makeFirebaseHandler = (aliasIndex: number) => {
+      const handle = coordinator.createAliasHandler(aliasIndex);
+      return (snapshot: DataSnapshot) => handle(snapshot.val());
     };
 
-    // Connect to Firebase Hotels -> "that hotel"
+    // Connect to Firebase Hotels -> primary hotel key
     const primaryRef = ref(rtdb, `Hotels/${primaryKey}`);
     const primaryListener = onValue(
       primaryRef,
-      createSnapshotHandler(),
+      makeFirebaseHandler(0),
       (error) => {
         console.warn(`Hotels/${primaryKey} RTDB read error, using local dataset:`, error);
       }
@@ -199,11 +201,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     unsubscribes.push(() => off(primaryRef, "value", primaryListener));
 
     // Also connect to compact key without spaces if different (e.g. Royal Ritis vs RoyalRitis)
-    if (compactKey && compactKey !== primaryKey) {
+    if (usesCompact) {
       const compactRef = ref(rtdb, `Hotels/${compactKey}`);
       const compactListener = onValue(
         compactRef,
-        createSnapshotHandler(),
+        makeFirebaseHandler(1),
         (error) => {
           console.warn(`Hotels/${compactKey} RTDB read error, using local dataset:`, error);
         }
