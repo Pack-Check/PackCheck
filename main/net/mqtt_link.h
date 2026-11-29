@@ -11,7 +11,14 @@
  *           - Publishes   packcheck/v1/cart/<id>/status  when the app
  *             reports a change (no periodic status: the MQTT
  *             keep-alive ping proves the cart is alive). The first
- *             status after every connect also carries "fw" and "rssi".
+ *             status after every connect also carries "fw", "rssi"
+ *             and "up" (seconds since boot: a reboot lost any task).
+ *           - Online state on  packcheck/v1/cart/<id>/online  (retained):
+ *             {"online":true} on connect, {"online":false} published by
+ *             the BROKER (Last Will) if the cart vanishes (~45 s).
+ *           - Retained task messages are ignored (always stale).
+ *           - Task events while offline are queued (16, RAM) and sent
+ *             after the reconnect with "ago" (seconds since the event).
  * Threads : init()/update() in the NET task. state() from any task.
  * ========================================================= */
 #pragma once

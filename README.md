@@ -38,11 +38,18 @@ Topics (`<id>` = cart ID):
 | `packcheck/v1/cart/<id>/task`   | backend -> cart | `{"requestedFloor":4,"requestedRoom":"412","taskType":"Check-out","taskId":"T-1042"}` or `{"action":"cancel","taskId":"T-1042"}` |
 | `packcheck/v1/cart/<id>/mode`   | backend -> cart (publish RETAINED) | `{"mode":"MAINTENANCE"}` / `{"mode":"ACTIVE"}` |
 | `packcheck/v1/cart/<id>/status` | cart -> backend | `{"taskStatus":"IN_PROGRESS","taskId":"T-1042","occupancy":"OCCUPIED","floor":-1,"battery":-1,"fault":"NONE"}` |
+| `packcheck/v1/cart/<id>/online` | cart/broker -> backend | `{"online":true}` on connect, `{"online":false}` from the broker (Last Will) ~45 s after the cart vanishes. Retained. |
 
 Status is sent only when something changes. Extra fields: `refused`
 (BUSY / NOT_READY / MAINTENANCE, once, after a refused request) and
 `fw` + `rssi` (first status after each connect). When `fault` is not
 NONE, ignore `occupancy`. `floor` / `battery` = -1 means unknown.
+
+Hello (first status after each connect) adds `fw`, `rssi`, `up` (seconds
+since boot; `up` smaller than a task's age = the cart rebooted and lost it).
+Task events that happen while offline are queued (16, RAM) and sent after
+the reconnect with `ago` (seconds since the event). Tasks must never be
+published with Retain: the cart ignores retained task messages.
 
 Occupancy timing: during a task every change is sent at once; while
 idle it is checked every 30 s and sent only if it changed. The first

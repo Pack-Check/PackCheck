@@ -16,6 +16,7 @@
 #include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char* TAG = "mqtt";
 
@@ -24,10 +25,13 @@ namespace {
 // ---------------------------------------------------------
 // SECTION: Tuning
 // ---------------------------------------------------------
-constexpr int KEEPALIVE_S       = 60;     // ping every ~30 s; tiny, keeps the link proven alive
+constexpr int KEEPALIVE_S       = 30;     // broker declares the cart dead after ~45 s of silence
 constexpr int RECONNECT_MS      = 5000;   // after a lost connection / failed attempt
 constexpr int QOS               = 1;      // delivered at least once
 constexpr uint32_t HELLO_WAIT_MS = 1500;  // after connecting: let retained mode arrive first
+constexpr int OFFLINE_QUEUE     = 16;     // task events kept while offline (RAM)
+const char* const ONLINE_MSG    = "{\"online\":true}";
+const char* const OFFLINE_MSG   = "{\"online\":false}";   // Last Will, sent by the broker
 
 // ---------------------------------------------------------
 // SECTION: State
@@ -36,7 +40,7 @@ esp_mqtt_client_handle_t s_client = nullptr;
 bool     s_started = false;
 uint32_t s_gen = UINT32_MAX;             // cart_config generation in use
 cart_config::Config s_cfg = {};
-char s_topic_status[96], s_topic_task[96], s_topic_mode[96];
+char s_topic_status[96], s_topic_task[96], s_topic_mode[96], s_topic_online[96];
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_just_connected{false};
@@ -46,6 +50,13 @@ std::atomic<mqtt_link::State> s_state{mqtt_link::State::NotProvisioned};
 
 net_bus::Status s_latest = {};           // last status from the app
 bool s_have_latest = false;
+
+// Task events that happened while the backend couldn't hear us.
+// Sent in order after the next connect, each with "ago" (seconds).
+struct Queued { net_bus::Status st; uint32_t at_ms; };
+Queued s_queue[OFFLINE_QUEUE];
+int    s_q_head = 0, s_q_count = 0;
+char   s_last_task_status[24] = "", s_last_task_id[24] = "";
 
 // ---------------------------------------------------------
 // SECTION: Incoming messages (MQTT task context)
@@ -63,6 +74,13 @@ const char* str_item(cJSON* o, const char* key)
 
 void handle_message(esp_mqtt_event_handle_t e)
 {
+    // A retained task is always stale (stored on the broker, not just
+    // sent): never act on it. The backend must not set Retain on tasks.
+    if (e->retain && topic_is(e, s_topic_task)) {
+        ESP_LOGW(TAG, "Retained task message ignored (%d bytes): tasks must not be "
+                      "published with Retain", e->data_len);
+        return;
+    }
     if (e->data_len != e->total_data_len) {
         ESP_LOGW(TAG, "Message too big (%d bytes): ignored", e->total_data_len);
         return;
@@ -123,6 +141,7 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
             ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_cfg.cart_id);
             esp_mqtt_client_subscribe(s_client, s_topic_task, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_mode, QOS);
+            esp_mqtt_client_enqueue(s_client, s_topic_online, ONLINE_MSG, 0, QOS, 1, true);
             s_connected = true;
             s_just_connected = true;
             break;
@@ -152,7 +171,9 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
 // ---------------------------------------------------------
 // SECTION: Outgoing status
 // ---------------------------------------------------------
-void publish(const net_bus::Status& s, bool hello)
+// hello: first status after a connect (+ fw, rssi, up)
+// ago  : seconds since the event (queued while offline), -1 = live
+void publish(const net_bus::Status& s, bool hello, int ago = -1)
 {
     cJSON* o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "taskStatus", s.task_status);
@@ -165,7 +186,9 @@ void publish(const net_bus::Status& s, bool hello)
     if (hello) {
         cJSON_AddStringToObject(o, "fw", esp_app_get_description()->version);
         cJSON_AddNumberToObject(o, "rssi", wifi::rssi());
+        cJSON_AddNumberToObject(o, "up", (double)(esp_timer_get_time() / 1000000));
     }
+    if (ago >= 0) cJSON_AddNumberToObject(o, "ago", ago);
     char* json = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     if (!json) return;
@@ -194,6 +217,7 @@ void create_client()
     snprintf(s_topic_status, sizeof s_topic_status, "packcheck/v1/cart/%s/status", s_cfg.cart_id);
     snprintf(s_topic_task,   sizeof s_topic_task,   "packcheck/v1/cart/%s/task",   s_cfg.cart_id);
     snprintf(s_topic_mode,   sizeof s_topic_mode,   "packcheck/v1/cart/%s/mode",   s_cfg.cart_id);
+    snprintf(s_topic_online, sizeof s_topic_online, "packcheck/v1/cart/%s/online", s_cfg.cart_id);
 
     esp_mqtt_client_config_t m = {};
     m.broker.address.hostname  = s_cfg.host;
@@ -204,6 +228,10 @@ void create_client()
     m.credentials.username     = s_cfg.user[0] ? s_cfg.user : nullptr;
     m.credentials.authentication.password = s_cfg.pass[0] ? s_cfg.pass : nullptr;
     m.session.keepalive        = KEEPALIVE_S;
+    m.session.last_will.topic  = s_topic_online;   // broker announces us offline
+    m.session.last_will.msg    = OFFLINE_MSG;
+    m.session.last_will.qos    = QOS;
+    m.session.last_will.retain = 1;
     m.network.reconnect_timeout_ms = RECONNECT_MS;
 
     s_client = esp_mqtt_client_init(&m);
@@ -211,6 +239,50 @@ void create_client()
     esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, on_event, nullptr);
     ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/cart/%s/...",
              s_cfg.host, s_cfg.port, s_cfg.cart_id);
+}
+
+// ---------------------------------------------------------
+// SECTION: Offline queue (task events only)
+// ---------------------------------------------------------
+// A "task event" = the task status or task ID changed, or a refusal.
+// Occupancy / battery / fault changes are not queued: the status sent
+// after the reconnect already carries their current value.
+bool is_task_event(const net_bus::Status& s)
+{
+    if (!s_have_latest) return s.refused[0];          // first status after boot: not an event
+    return s.refused[0] ||
+           strcmp(s.task_status, s_last_task_status) != 0 ||
+           strcmp(s.task_id, s_last_task_id) != 0;
+}
+
+void remember_task(const net_bus::Status& s)
+{
+    snprintf(s_last_task_status, sizeof s_last_task_status, "%s", s.task_status);
+    snprintf(s_last_task_id, sizeof s_last_task_id, "%s", s.task_id);
+}
+
+void queue_push(const net_bus::Status& s)
+{
+    if (s_q_count == OFFLINE_QUEUE) {                  // full: drop the oldest
+        s_q_head = (s_q_head + 1) % OFFLINE_QUEUE;
+        s_q_count--;
+        ESP_LOGW(TAG, "Offline queue full: oldest event dropped");
+    }
+    s_queue[(s_q_head + s_q_count) % OFFLINE_QUEUE] = { s, clock_ms::now() };
+    s_q_count++;
+    ESP_LOGI(TAG, "Offline: kept %s%s%s (%d queued)", s.task_status,
+             s.refused[0] ? " refused " : "", s.refused, s_q_count);
+}
+
+void queue_flush()
+{
+    if (s_q_count) ESP_LOGI(TAG, "Sending %d event(s) from while offline", s_q_count);
+    while (s_q_count) {
+        const Queued& q = s_queue[s_q_head];
+        publish(q.st, false, (int)((clock_ms::now() - q.at_ms) / 1000));
+        s_q_head = (s_q_head + 1) % OFFLINE_QUEUE;
+        s_q_count--;
+    }
 }
 
 } // namespace
@@ -251,18 +323,23 @@ void update()
     }
     if (!s_connected) s_hello_pending = false;
 
-    // Status from the app: send if connected (and hello done), else keep the newest
+    // Status from the app: send if connected (and hello done). Otherwise
+    // keep the newest, and queue task events so none is lost.
     net_bus::Status st;
     while (net_bus::next_status(st)) {
         bool live = s_connected && !s_hello_pending;
-        if (live || (s_connected && st.refused[0])) publish(st, false);   // refusals never wait
+        bool event = is_task_event(st);
+        if (live)            publish(st, false);
+        else if (event)      queue_push(st);
+        remember_task(st);
         s_latest = st;
         s_latest.refused[0] = 0;             // one-shot: never repeated on reconnect
         s_have_latest = true;
     }
     if (s_hello_pending && clock_ms::elapsed(s_connected_at, HELLO_WAIT_MS)) {
         s_hello_pending = false;
-        if (s_have_latest) publish(s_latest, true);   // full status + fw/rssi
+        queue_flush();                                 // what happened while offline, in order
+        if (s_have_latest) publish(s_latest, true);   // then the current status + fw/rssi/up
     }
 
     State now = !s_client   ? State::NotProvisioned
