@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 9a - + Wi-Fi (net task on core 0, setup hotspot, fast reconnect)
+ * Step    : 9b - + MQTT (TLS verified), USB provisioning, backend tasks
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.
@@ -17,6 +17,8 @@
 #include "core/heartbeat.h"
 #include "core/app_task.h"
 #include "net/net_task.h"
+#include "net/net_bus.h"
+#include "net/cart_config.h"
 
 static const char* TAG = "main";
 
@@ -60,6 +62,8 @@ extern "C" void app_main(void)
     system_info::log_boot_banner();
 
     init_storage();
+    cart_config::init();            // cart ID + broker (USB provisioning)
+    net_bus::init();                // app <-> network queues, before both tasks
 
     if (!heartbeat::start()) {
         ESP_LOGE(TAG, "Startup failed: heartbeat");

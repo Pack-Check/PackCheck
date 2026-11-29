@@ -103,10 +103,10 @@ void read_now()
     float soc = fuel_gauge::soc_percent(r.soc);
 
     if (v < MIN_PLAUSIBLE_V || v > MAX_PLAUSIBLE_V) {
-        // Log first occurrence, then once a minute (avoid log flooding)
+        // Log first occurrence, then every 10 minutes (avoid log flooding)
         static uint32_t last_warn = 0;
         static bool warned = false;
-        if (!warned || clock_ms::elapsed(last_warn, 60000)) {
+        if (!warned || clock_ms::elapsed(last_warn, 600000)) {
             warned = true;
             last_warn = clock_ms::now();
             ESP_LOGW(TAG, "Implausible VCELL raw=0x%04X (%.3f V), ignored "

@@ -349,6 +349,8 @@ bool screen_on() { return s_on; }
 void set_floor(int floor)   { s_m.floor = floor; }
 void set_task_stage(uint8_t s) { s_m.task_stage = s; }
 void set_wifi(WifiView w)   { s_m.wifi = w; }
+void set_mqtt(MqttView m)   { s_m.mqtt = m; }
+void set_maintenance(bool on) { s_m.maintenance = on; }
 
 void show_wifi_setup(const char* hotspot, const char* password)
 {

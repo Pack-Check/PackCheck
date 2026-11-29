@@ -1,0 +1,289 @@
+/* =========================================================
+ * Module  : mqtt_link (net)
+ * Purpose : See mqtt_link.h.
+ * ========================================================= */
+#include "net/mqtt_link.h"
+#include "net/cart_config.h"
+#include "net/net_bus.h"
+#include "net/wifi.h"
+#include "core/clock.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include "mqtt_client.h"
+#include "esp_crt_bundle.h"
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_log.h"
+
+static const char* TAG = "mqtt";
+
+namespace {
+
+// ---------------------------------------------------------
+// SECTION: Tuning
+// ---------------------------------------------------------
+constexpr int KEEPALIVE_S       = 60;     // ping every ~30 s; tiny, keeps the link proven alive
+constexpr int RECONNECT_MS      = 5000;   // after a lost connection / failed attempt
+constexpr int QOS               = 1;      // delivered at least once
+constexpr uint32_t HELLO_WAIT_MS = 1500;  // after connecting: let retained mode arrive first
+
+// ---------------------------------------------------------
+// SECTION: State
+// ---------------------------------------------------------
+esp_mqtt_client_handle_t s_client = nullptr;
+bool     s_started = false;
+uint32_t s_gen = UINT32_MAX;             // cart_config generation in use
+cart_config::Config s_cfg = {};
+char s_topic_status[96], s_topic_task[96], s_topic_mode[96];
+
+std::atomic<bool> s_connected{false};
+std::atomic<bool> s_just_connected{false};
+bool     s_hello_pending = false;        // first status after connect not sent yet
+uint32_t s_connected_at = 0;
+std::atomic<mqtt_link::State> s_state{mqtt_link::State::NotProvisioned};
+
+net_bus::Status s_latest = {};           // last status from the app
+bool s_have_latest = false;
+
+// ---------------------------------------------------------
+// SECTION: Incoming messages (MQTT task context)
+// ---------------------------------------------------------
+bool topic_is(const esp_mqtt_event_handle_t e, const char* t)
+{
+    return e->topic_len == (int)strlen(t) && strncmp(e->topic, t, e->topic_len) == 0;
+}
+
+const char* str_item(cJSON* o, const char* key)
+{
+    cJSON* it = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsString(it) ? it->valuestring : nullptr;
+}
+
+void handle_message(esp_mqtt_event_handle_t e)
+{
+    if (e->data_len != e->total_data_len) {
+        ESP_LOGW(TAG, "Message too big (%d bytes): ignored", e->total_data_len);
+        return;
+    }
+    cJSON* root = cJSON_ParseWithLength(e->data, e->data_len);
+    if (!cJSON_IsObject(root)) {
+        ESP_LOGW(TAG, "Not valid JSON on %.*s: %.*s", e->topic_len, e->topic, e->data_len, e->data);
+        cJSON_Delete(root);
+        return;
+    }
+
+    net_bus::Command c = {};
+    bool ok = false;
+    if (topic_is(e, s_topic_task)) {
+        const char* action = str_item(root, "action");
+        const char* id = str_item(root, "taskId");
+        if (id) snprintf(c.task_id, sizeof c.task_id, "%s", id);
+        if (action && strcmp(action, "cancel") == 0) {
+            c.type = net_bus::CmdType::Cancel;
+            ok = true;
+            ESP_LOGI(TAG, "RX cancel (taskId \"%s\")", c.task_id);
+        } else {
+            cJSON* fl = cJSON_GetObjectItemCaseSensitive(root, "requestedFloor");
+            const char* room = str_item(root, "requestedRoom");
+            const char* type = str_item(root, "taskType");
+            if (cJSON_IsNumber(fl) && room && type) {
+                c.type  = net_bus::CmdType::Task;
+                c.floor = fl->valueint;
+                snprintf(c.room, sizeof c.room, "%s", room);
+                snprintf(c.task_type, sizeof c.task_type, "%s", type);
+                ok = true;
+                ESP_LOGI(TAG, "RX task: floor %d, room %s, %s (taskId \"%s\")",
+                         c.floor, c.room, c.task_type, c.task_id);
+            } else {
+                ESP_LOGW(TAG, "Task message missing requestedFloor/requestedRoom/taskType");
+            }
+        }
+    } else if (topic_is(e, s_topic_mode)) {
+        const char* mode = str_item(root, "mode");
+        if (mode && (strcmp(mode, "MAINTENANCE") == 0 || strcmp(mode, "ACTIVE") == 0)) {
+            c.type = net_bus::CmdType::Mode;
+            c.maintenance = strcmp(mode, "MAINTENANCE") == 0;
+            ok = true;
+            ESP_LOGI(TAG, "RX mode %s%s", mode, e->retain ? " (retained)" : "");
+        } else {
+            ESP_LOGW(TAG, "Mode message must be {\"mode\":\"ACTIVE\"} or {\"mode\":\"MAINTENANCE\"}");
+        }
+    }
+    cJSON_Delete(root);
+    if (ok) net_bus::post_command(c);
+}
+
+void on_event(void*, esp_event_base_t, int32_t id, void* data)
+{
+    auto e = static_cast<esp_mqtt_event_handle_t>(data);
+    switch ((esp_mqtt_event_id_t)id) {
+        case MQTT_EVENT_CONNECTED:
+            ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_cfg.cart_id);
+            esp_mqtt_client_subscribe(s_client, s_topic_task, QOS);
+            esp_mqtt_client_subscribe(s_client, s_topic_mode, QOS);
+            s_connected = true;
+            s_just_connected = true;
+            break;
+        case MQTT_EVENT_DISCONNECTED:
+            if (s_connected) ESP_LOGW(TAG, "DISCONNECTED: reconnecting in %d s", RECONNECT_MS / 1000);
+            s_connected = false;
+            break;
+        case MQTT_EVENT_DATA:
+            handle_message(e);
+            break;
+        case MQTT_EVENT_ERROR:
+            if (!e->error_handle) break;
+            if (e->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
+                ESP_LOGE(TAG, "Broker refused the login (code %d): check username/password "
+                              "with 'provision'", (int)e->error_handle->connect_return_code);
+            } else if (e->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+                ESP_LOGW(TAG, "Cannot reach broker (TLS 0x%x, socket errno %d)",
+                         (unsigned)e->error_handle->esp_tls_last_esp_err,
+                         e->error_handle->esp_transport_sock_errno);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+// ---------------------------------------------------------
+// SECTION: Outgoing status
+// ---------------------------------------------------------
+void publish(const net_bus::Status& s, bool hello)
+{
+    cJSON* o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "taskStatus", s.task_status);
+    if (s.task_id[0]) cJSON_AddStringToObject(o, "taskId", s.task_id);
+    cJSON_AddStringToObject(o, "occupancy", s.occupied ? "OCCUPIED" : "EMPTY");
+    cJSON_AddNumberToObject(o, "floor", s.floor);
+    cJSON_AddNumberToObject(o, "battery", s.battery);
+    cJSON_AddStringToObject(o, "fault", s.fault);
+    if (s.refused[0]) cJSON_AddStringToObject(o, "refused", s.refused);
+    if (hello) {
+        cJSON_AddStringToObject(o, "fw", esp_app_get_description()->version);
+        cJSON_AddNumberToObject(o, "rssi", wifi::rssi());
+    }
+    char* json = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!json) return;
+    int id = esp_mqtt_client_enqueue(s_client, s_topic_status, json, 0, QOS, 0, true);
+    if (id < 0) ESP_LOGW(TAG, "Status not queued");
+    else        ESP_LOGI(TAG, "TX %s", json);
+    cJSON_free(json);
+}
+
+// ---------------------------------------------------------
+// SECTION: Client life cycle
+// ---------------------------------------------------------
+void destroy_client()
+{
+    if (!s_client) return;
+    esp_mqtt_client_stop(s_client);
+    esp_mqtt_client_destroy(s_client);
+    s_client = nullptr;
+    s_started = false;
+    s_connected = false;
+}
+
+void create_client()
+{
+    s_cfg = cart_config::get();
+    snprintf(s_topic_status, sizeof s_topic_status, "packcheck/v1/cart/%s/status", s_cfg.cart_id);
+    snprintf(s_topic_task,   sizeof s_topic_task,   "packcheck/v1/cart/%s/task",   s_cfg.cart_id);
+    snprintf(s_topic_mode,   sizeof s_topic_mode,   "packcheck/v1/cart/%s/mode",   s_cfg.cart_id);
+
+    esp_mqtt_client_config_t m = {};
+    m.broker.address.hostname  = s_cfg.host;
+    m.broker.address.port      = s_cfg.port;
+    m.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
+    m.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;   // verify the broker
+    m.credentials.client_id    = s_cfg.cart_id;     // unique per cart
+    m.credentials.username     = s_cfg.user[0] ? s_cfg.user : nullptr;
+    m.credentials.authentication.password = s_cfg.pass[0] ? s_cfg.pass : nullptr;
+    m.session.keepalive        = KEEPALIVE_S;
+    m.network.reconnect_timeout_ms = RECONNECT_MS;
+
+    s_client = esp_mqtt_client_init(&m);
+    if (!s_client) { ESP_LOGE(TAG, "Client init failed"); return; }
+    esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, on_event, nullptr);
+    ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/cart/%s/...",
+             s_cfg.host, s_cfg.port, s_cfg.cart_id);
+}
+
+} // namespace
+
+namespace mqtt_link {
+
+void init() {}
+
+void update()
+{
+    // Provisioning changed (or first run): rebuild the client
+    uint32_t gen = cart_config::generation();
+    if (gen != s_gen) {
+        s_gen = gen;
+        destroy_client();
+        if (cart_config::provisioned()) create_client();
+    }
+
+    // Follow Wi-Fi: no futile broker attempts (and no error spam)
+    // while Wi-Fi is down; connect at once when it comes back.
+    bool wifi_ok = wifi::connected();
+    if (s_client && !s_started && wifi_ok) {
+        if (esp_mqtt_client_start(s_client) == ESP_OK) {
+            s_started = true;
+            ESP_LOGI(TAG, "Wi-Fi up: connecting to the broker");
+        }
+    } else if (s_client && s_started && !wifi_ok) {
+        esp_mqtt_client_stop(s_client);
+        s_started = false;
+        s_connected = false;
+        s_hello_pending = false;
+        ESP_LOGW(TAG, "Wi-Fi down: MQTT paused until Wi-Fi is back");
+    }
+
+    if (s_just_connected.exchange(false)) {
+        s_hello_pending = true;               // wait for a retained mode first
+        s_connected_at = clock_ms::now();
+    }
+    if (!s_connected) s_hello_pending = false;
+
+    // Status from the app: send if connected (and hello done), else keep the newest
+    net_bus::Status st;
+    while (net_bus::next_status(st)) {
+        bool live = s_connected && !s_hello_pending;
+        if (live || (s_connected && st.refused[0])) publish(st, false);   // refusals never wait
+        s_latest = st;
+        s_latest.refused[0] = 0;             // one-shot: never repeated on reconnect
+        s_have_latest = true;
+    }
+    if (s_hello_pending && clock_ms::elapsed(s_connected_at, HELLO_WAIT_MS)) {
+        s_hello_pending = false;
+        if (s_have_latest) publish(s_latest, true);   // full status + fw/rssi
+    }
+
+    State now = !s_client   ? State::NotProvisioned
+              : !wifi_ok    ? State::WaitingForWifi
+              : s_connected ? State::Connected
+                            : State::Connecting;
+    s_state = now;
+}
+
+State state()     { return s_state; }
+bool  connected() { return s_connected; }
+
+const char* name(State s)
+{
+    switch (s) {
+        case State::NotProvisioned: return "NOT_PROVISIONED";
+        case State::WaitingForWifi: return "WAITING_FOR_WIFI";
+        case State::Connecting:     return "CONNECTING";
+        case State::Connected:      return "CONNECTED";
+    }
+    return "?";
+}
+
+} // namespace mqtt_link

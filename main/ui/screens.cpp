@@ -26,6 +26,7 @@ constexpr uint16_t GOLD_HI= rgb(230, 192, 128);
 constexpr uint16_t GREEN  = rgb(52, 199, 89);
 constexpr uint16_t AMBER  = rgb(255, 159, 10);
 constexpr uint16_t RED    = rgb(255, 69, 58);
+constexpr uint16_t ICON_OFF = rgb(88, 88, 94);            // status icons when off
 
 constexpr int CX = W / 2;
 
@@ -37,12 +38,27 @@ constexpr int CX = W / 2;
 void wifi_icon(int cx, int base_y, ui::WifiView w)
 {
     bool on = w == ui::WifiView::Connected;
-    uint16_t c = on ? TEXT : LINE;
+    uint16_t c = on ? TEXT : ICON_OFF;
     fill_circle(cx, base_y - 1, 2, c);
-    arc_up(cx, base_y + 1, 8, 2, c);
-    arc_up(cx, base_y + 1, 13, 2, c);
-    if (!on) line(cx - 8, base_y - 12, cx + 8, base_y + 2, 2,
-                  w == ui::WifiView::WrongPassword ? AMBER : MUTED);
+    arc_up(cx, base_y + 1, 7, 2, c);
+    arc_up(cx, base_y + 1, 11, 2, c);
+    if (!on) line(cx - 7, base_y - 10, cx + 7, base_y + 2, 2,
+                  w == ui::WifiView::WrongPassword ? AMBER : TEXT);
+}
+
+// Up + down arrows = link to the server (MQTT). White = online,
+// dim + slash = not connected / not provisioned.
+void server_icon(int cx, int base_y, ui::MqttView v)
+{
+    bool on = v == ui::MqttView::Online;
+    uint16_t c = on ? TEXT : ICON_OFF;
+    int top = base_y - 12, bot = base_y + 1;
+    line(cx - 3, top + 4, cx - 3, bot, 2, c);                     // up arrow
+    fill_triangle(cx - 3, top, cx - 7, top + 5, cx + 1, top + 5, c);
+    line(cx + 3, top, cx + 3, bot - 4, 2, c);                     // down arrow
+    fill_triangle(cx + 3, bot, cx - 1, bot - 5, cx + 7, bot - 5, c);
+    if (!on) line(cx - 7, top + 1, cx + 7, bot - 1, 2,
+                  v == ui::MqttView::NotProvisioned ? AMBER : TEXT);
 }
 
 void battery_icon(int x, int y, int pct, bool low)
@@ -64,10 +80,13 @@ void status_bar(const Model& m)
     char b[16];
     if (m.battery_pct >= 0) snprintf(b, sizeof b, "%d%%", m.battery_pct);
     else                    snprintf(b, sizeof b, "--%%");
-    battery_icon(W - 44, 12, m.battery_pct, m.battery_low);
-    text_right(W - 50, 9, FONT_16, m.battery_low ? RED : TEXT, b);
-    int bw = text_width(FONT_16, b);
-    wifi_icon(W - 50 - bw - 18, 24, m.wifi);
+    // Fixed slots (sized for "100%") so icons never move or touch the name:
+    // name 14..100 | server 107..121 | Wi-Fi 124..146 | % ..194 | battery 200..229
+    battery_icon(W - 40, 12, m.battery_pct, m.battery_low);
+    text_right(W - 46, 9, FONT_16, m.battery_low ? RED : TEXT, b);
+    constexpr int WIFI_CX = 135;
+    wifi_icon(WIFI_CX, 24, m.wifi);
+    server_icon(WIFI_CX - 21, 24, m.mqtt);
     fill_rect(14, 38, W - 28, 1, LINE);
 }
 
@@ -115,6 +134,15 @@ void check_mark(int cx, int cy, int r, uint16_t c)
     line(cx - s / 4, cy + s * 3 / 4, cx + s, cy - s / 2, r / 5, BG);
 }
 
+void bell_icon(int cx, int cy, uint16_t c)        // service bell, ~76 x 80
+{
+    fill_circle(cx, cy - 34, 6, c);                                // knob
+    fill_round_rect(cx - 28, cy - 30, 56, 56, 26, c);              // dome
+    fill_rect(cx - 28, cy, 56, 20, c);                             // straight sides
+    fill_round_rect(cx - 38, cy + 18, 76, 12, 6, c);               // rim
+    fill_circle(cx, cy + 38, 7, c);                                // clapper
+}
+
 void alert_icon(int cx, int cy, uint16_t c)       // triangle with "!"
 {
     fill_triangle(cx, cy - 30, cx - 34, cy + 28, cx + 34, cy + 28, c);
@@ -147,24 +175,31 @@ void home(const Model& m)
         case ui::Occ::Empty:  pill(CX, 206, 176, CARD, TEXT, "Cart empty");  break;
         default:              pill(CX, 206, 176, CARD, MUTED, "Checking...");  break;
     }
-    switch (m.wifi) {
-        case ui::WifiView::Connected:     text_center(CX, 284, FONT_16, MUTED, "Waiting for a request");  break;
-        case ui::WifiView::Connecting:    text_center(CX, 284, FONT_16, MUTED, "Connecting to Wi-Fi..."); break;
-        case ui::WifiView::WrongPassword: text_center(CX, 284, FONT_16, AMBER, "Wi-Fi password wrong?");  break;
-        default:                          text_center(CX, 284, FONT_16, MUTED, "Wi-Fi not set up");       break;
-    }
+    // Bottom line: the most important thing first
+    const char* hint = "Waiting for a request";
+    uint16_t hc = MUTED;
+    if (m.maintenance)                                { hint = "Maintenance";              hc = AMBER; }
+    else if (m.wifi == ui::WifiView::NotSetUp)        { hint = "Wi-Fi not set up"; }
+    else if (m.wifi == ui::WifiView::WrongPassword)   { hint = "Wi-Fi password wrong?";    hc = AMBER; }
+    else if (m.wifi == ui::WifiView::Connecting)      { hint = "Connecting to Wi-Fi..."; }
+    else if (m.mqtt == ui::MqttView::NotProvisioned)  { hint = "Not provisioned";          hc = AMBER; }
+    else if (m.mqtt == ui::MqttView::Offline)         { hint = "Connecting to server..."; }
+    text_center(CX, 284, FONT_16, hc, hint);
 }
 
-void request(const Model& m)
+// Details (floor, room, type) are deliberately NOT shown here: the
+// bellboy must press ACCEPT to see them, so a request can't be read
+// and left unaccepted. The Task page shows them after ACCEPT.
+void request(const Model&)
 {
     fill_rect(0, 0, W, 52, GOLD);
     text_center(CX, 14, FONT_22, BG, "NEW REQUEST");
 
-    char f[16];
-    snprintf(f, sizeof f, "%d", m.task.floor);
-    value_card(14, 68, 102, 96, "FLOOR", f);
-    value_card(124, 68, 102, 96, "ROOM", m.task.room);
-    text_center(CX, 184, FONT_22, GOLD, m.task.type);
+    fill_circle(CX, 116, 54, CARD);
+    bell_icon(CX, 112, GOLD);
+
+    text_center(CX, 182, FONT_22, TEXT, "Request waiting");
+    text_center(CX, 212, FONT_16, MUTED, "Accept to see the details");
 
     fill_round_rect(14, 246, W - 28, 54, 14, GOLD);
     text_center(CX, 261, FONT_22, BG, "Press ACCEPT");

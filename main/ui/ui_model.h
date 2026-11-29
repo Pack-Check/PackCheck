@@ -24,6 +24,7 @@ enum class Page : uint8_t {
 };
 
 enum class WifiView : uint8_t { NotSetUp, Connecting, Connected, WrongPassword };
+enum class MqttView : uint8_t { NotProvisioned, Offline, Online };
 
 struct TaskInfo {
     int  floor;        // destination floor
@@ -41,6 +42,8 @@ struct Model {
     // Home / status bar
     int  floor;              // -1 = unknown
     WifiView wifi;
+    MqttView mqtt;           // server link (arrows icon)
+    bool maintenance;        // backend set MAINTENANCE
     int  battery_pct;        // -1 = unknown
     bool battery_low;
     Occ  occ;

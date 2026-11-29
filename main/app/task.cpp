@@ -66,6 +66,7 @@ AssignResult assign(const Info& info, bool ready)
     s_info = info;
     s_info.room[sizeof s_info.room - 1] = 0;
     s_info.type[sizeof s_info.type - 1] = 0;
+    s_info.id[sizeof s_info.id - 1] = 0;
     s_alert_done = false;
     s_confirmed = false;
     s_need_reload = false;

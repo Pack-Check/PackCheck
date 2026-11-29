@@ -4,6 +4,8 @@
  * ========================================================= */
 #include "net/net_task.h"
 #include "net/wifi.h"
+#include "net/mqtt_link.h"
+#include "net/console.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -24,8 +26,10 @@ void net_loop(void*)
         ESP_LOGE(TAG, "Wi-Fi init failed: network disabled");
         vTaskDelete(nullptr);
     }
+    mqtt_link::init();
     for (;;) {
         wifi::update();
+        mqtt_link::update();
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }
@@ -36,6 +40,7 @@ namespace net_task {
 
 bool start()
 {
+    console::start();               // USB commands: provision / show / clear
     if (xTaskCreatePinnedToCore(net_loop, "net", STACK_BYTES, nullptr,
                                 PRIORITY, nullptr, CORE) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create net task");

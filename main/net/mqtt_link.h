@@ -1,0 +1,36 @@
+/* =========================================================
+ * Module  : mqtt_link (net)
+ * Purpose : The connection to the MQTT broker (backend).
+ *           - TLS with the broker certificate VERIFIED against the
+ *             certificate bundle in ESP-IDF (v1: setInsecure(), any
+ *             server was trusted).
+ *           - Broker, cart ID and login come from cart_config
+ *             (USB provisioning). Changing them reconnects at once.
+ *           - Subscribes  packcheck/v1/cart/<id>/task  and  /mode
+ *             -> parsed into net_bus::Command for the app task.
+ *           - Publishes   packcheck/v1/cart/<id>/status  when the app
+ *             reports a change (no periodic status: the MQTT
+ *             keep-alive ping proves the cart is alive). The first
+ *             status after every connect also carries "fw" and "rssi".
+ * Threads : init()/update() in the NET task. state() from any task.
+ * ========================================================= */
+#pragma once
+
+#include <cstdint>
+
+namespace mqtt_link {
+
+enum class State : uint8_t {
+    NotProvisioned,   // no cart ID / broker: type 'provision'
+    WaitingForWifi,
+    Connecting,       // includes wrong login / broker unreachable
+    Connected,
+};
+
+void  init();
+void  update();          // NET task, every ~50 ms
+State state();
+bool  connected();
+const char* name(State s);
+
+} // namespace mqtt_link

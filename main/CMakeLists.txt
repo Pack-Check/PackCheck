@@ -21,6 +21,9 @@ idf_component_register(
                  esp_event
                  esp_http_server
                  lwip
+                 esp_driver_uart
+                 esp-tls
+                 mbedtls
                  heap
                  log
                  freertos

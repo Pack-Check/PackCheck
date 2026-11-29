@@ -14,6 +14,8 @@
 #include "ui/ui.h"
 #include "app/task.h"
 #include "net/wifi.h"
+#include "net/net_bus.h"
+#include "net/mqtt_link.h"
 #include "core/clock.h"
 
 #include <cstring>
@@ -72,6 +74,7 @@ void print_cal_readout()
 // ---------------------------------------------------------
 bool s_sensor_fault = false;
 bool s_position_changed = false;
+bool s_maintenance = false;        // set by the backend ("mode" topic)
 
 bool cart_ready()
 {
@@ -130,14 +133,142 @@ void show_rest_page()
 
 // Entry point for a new request. The MQTT step will call this
 // (through a queue) when the server assigns a job to this cart.
-task::AssignResult request_received(const task::Info& info)
+// ---------------------------------------------------------
+// SECTION: Status report to the backend
+//   Built from the current state every loop cycle (10 ms) and sent
+//   only when something in it changed (no periodic messages), so
+//   short states like WAITING and COMPLETED are never missed.
+//   Occupancy:
+//     - during a task: live, every change sent at once
+//     - idle: checked every IDLE_OCC_CHECK_MS, sent only if changed
+//       (the later power step sleeps the sensors between checks)
+//   Battery in 5% steps so a slowly falling battery causes ~20
+//   messages per full discharge, not hundreds.
+// ---------------------------------------------------------
+constexpr uint32_t IDLE_OCC_CHECK_MS = 30000;
+net_bus::Status s_sent = {};
+bool     s_idle_occ = false;          // occupancy last checked while idle
+uint32_t s_idle_occ_last = 0;
+bool     s_was_active = true;         // true: check at once on the next idle cycle
+
+const char* fault_name()
 {
+    if (s_sensor_fault)                return "SENSOR";
+    if (!calibration::is_valid())      return "CALIBRATION";
+    if (s_maintenance)                 return "MAINTENANCE";
+    return "NONE";
+}
+
+bool reported_occupancy()
+{
+    bool live = occupancy::state() == occupancy::State::Occupied;
+    if (task::active()) { s_was_active = true; return live; }
+    // Task just ended, or the idle interval passed: take a fresh reading
+    if (s_was_active || clock_ms::elapsed(s_idle_occ_last, IDLE_OCC_CHECK_MS)) {
+        s_was_active = false;
+        s_idle_occ = live;
+        s_idle_occ_last = clock_ms::now();
+    }
+    return s_idle_occ;
+}
+
+net_bus::Status build_status()
+{
+    net_bus::Status s = {};
+    snprintf(s.task_status, sizeof s.task_status, "%s", task::name(task::state()));
+    if (task::active()) snprintf(s.task_id, sizeof s.task_id, "%s", task::info().id);
+    s.occupied = reported_occupancy();
+    s.floor = -1;                                    // BLE step
+    s.battery = -1;
+    if (battery::volts() > 0) s.battery = ((battery::percent() + 2) / 5) * 5;
+    snprintf(s.fault, sizeof s.fault, "%s", fault_name());
+    return s;
+}
+
+void report_status()
+{
+    net_bus::Status s = build_status();
+    if (memcmp(&s, &s_sent, sizeof s) == 0) return;
+    net_bus::post_status(s);
+    s_sent = s;
+}
+
+// A refused request: one message with "refused", nothing repeated.
+void report_refusal(const char* why)
+{
+    net_bus::Status s = build_status();
+    snprintf(s.refused, sizeof s.refused, "%s", why);
+    net_bus::post_status(s);
+    s_sent = build_status();
+}
+
+// ---------------------------------------------------------
+// SECTION: Requests from the backend
+// ---------------------------------------------------------
+void request_received(const task::Info& info)
+{
+    // The same task delivered twice (MQTT "at least once"): ignore quietly
+    if (task::active() && info.id[0] && strcmp(info.id, task::info().id) == 0) {
+        ESP_LOGI(TAG, "Task %s already known: duplicate ignored", info.id);
+        return;
+    }
+    if (s_maintenance && !task::active()) {
+        ESP_LOGW(TAG, "Request refused: maintenance mode");
+        report_refusal("MAINTENANCE");
+        return;
+    }
     task::AssignResult r = task::assign(info, cart_ready());
     if (r == task::AssignResult::Ok) {
         ui::show_request(to_ui(info));
         buzzer::play(buzzer::Pattern::TaskAlert);
+    } else {
+        report_refusal(r == task::AssignResult::Busy ? "BUSY" : "NOT_READY");
     }
-    return r;
+}
+
+void cancel_received(const char* task_id)
+{
+    if (!task::active()) {
+        ESP_LOGI(TAG, "Cancel ignored: no active task");
+        return;
+    }
+    const char* cur = task::info().id;
+    if (cur[0] && strcmp(cur, task_id) != 0) {
+        ESP_LOGW(TAG, "Cancel ignored: taskId \"%s\" is not the current task \"%s\"", task_id, cur);
+        return;
+    }
+    buzzer::stop();
+    task::cancel("cancelled by the backend");
+    show_rest_page();
+}
+
+void handle_commands()
+{
+    net_bus::Command c;
+    while (net_bus::next_command(c)) {
+        switch (c.type) {
+            case net_bus::CmdType::Task: {
+                task::Info i = {};
+                i.floor = c.floor;
+                snprintf(i.room, sizeof i.room, "%s", c.room);
+                snprintf(i.type, sizeof i.type, "%s", c.task_type);
+                snprintf(i.id, sizeof i.id, "%s", c.task_id);
+                request_received(i);
+                break;
+            }
+            case net_bus::CmdType::Cancel:
+                cancel_received(c.task_id);
+                break;
+            case net_bus::CmdType::Mode:
+                if (c.maintenance != s_maintenance) {
+                    s_maintenance = c.maintenance;
+                    ESP_LOGW(TAG, "MODE: %s", s_maintenance ? "MAINTENANCE (new requests refused)"
+                                                             : "ACTIVE");
+                    ui::set_maintenance(s_maintenance);
+                }
+                break;
+        }
+    }
 }
 
 void handle_task_event(task::Event e)
@@ -255,23 +386,23 @@ void monitor_wifi()
     first = false;
 }
 
-// ---------------------------------------------------------
-// SECTION: TEST (temporary, until MQTT delivers real requests)
-//   WIFI_SETUP click      -> fake request (alternates check-out /
-//                            check-in)
-//   DISPLAY_WAKE long     -> DIAG: buzzer pin held HIGH until release
-// ---------------------------------------------------------
-void fake_request()
+void monitor_mqtt()
 {
-    static int n = 0;
-    const task::Info list[] = {
-        { 4, "412", "Check-out" },
-        { 2, "215", "Check-in"  },
-    };
-    task::AssignResult r = request_received(list[n++ % 2]);
-    ESP_LOGI(TAG, "TEST: fake request -> %s", task::name(r));
-    if (r != task::AssignResult::Ok) buzzer::play(buzzer::Pattern::Error);
+    static bool first = true;
+    static mqtt_link::State last = mqtt_link::State::NotProvisioned;
+    mqtt_link::State st = mqtt_link::state();
+    if (!first && st == last) return;
+    first = false;
+    last = st;
+    ui::set_mqtt(st == mqtt_link::State::Connected      ? ui::MqttView::Online
+               : st == mqtt_link::State::NotProvisioned ? ui::MqttView::NotProvisioned
+                                                        : ui::MqttView::Offline);
 }
+
+// ---------------------------------------------------------
+// SECTION: DIAG (temporary)
+//   DISPLAY_WAKE long press -> buzzer pin held HIGH until release
+// ---------------------------------------------------------
 
 void handle_button(const buttons::Event& ev)
 {
@@ -306,7 +437,6 @@ void handle_button(const buttons::Event& ev)
             break;
 
         case Id::WifiSetup:
-            if (ev.type == Type::Click)     fake_request();
             if (ev.type == Type::LongPress) handle_wifi_setup_button();
             break;
 
@@ -485,6 +615,8 @@ void app_loop(void*)
 
         monitor_sensors();
         monitor_wifi();
+        monitor_mqtt();
+        handle_commands();
         task::set_paused(!cart_ready());
         handle_task_event(task::update(occupancy::state(), motion::state()));
 
@@ -523,7 +655,11 @@ void app_loop(void*)
             handle_button(ev);
         }
 
-        // 4. Screen (drawing itself happens in the UI task)
+        // 4. Status to the backend: after everything above has reacted
+        //    this cycle (no half-updated in-between messages)
+        report_status();
+
+        // 5. Screen (drawing itself happens in the UI task)
         ui::update();
 
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TICK_MS));

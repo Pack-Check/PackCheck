@@ -76,6 +76,7 @@ struct Info {
     int  floor;          // destination floor
     char room[8];
     char type[16];       // "Check-in", "Check-out", ...
+    char id[24];         // server taskId ("" if the server sent none)
 };
 
 void init();

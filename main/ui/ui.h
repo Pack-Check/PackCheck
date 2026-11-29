@@ -41,6 +41,8 @@ bool screen_on();
 // Status from other modules (Wi-Fi and BLE floor come in later steps)
 void set_floor(int floor);         // -1 = unknown
 void set_wifi(WifiView w);
+void set_mqtt(MqttView m);
+void set_maintenance(bool on);
 void show_wifi_setup(const char* hotspot, const char* password);
 void set_calibration_result(bool ok, const char* message);
 // Task page hint: 0 "Collect the bags", 1 "Deliver the bags"
