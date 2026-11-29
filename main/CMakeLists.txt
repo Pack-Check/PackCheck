@@ -3,7 +3,7 @@
 # New folders are added to SRC_DIRS as the layers are built.
 # =========================================================
 idf_component_register(
-    SRC_DIRS     "." "core" "drivers" "services" "ui" "ui/fonts" "app"
+    SRC_DIRS     "." "core" "drivers" "services" "ui" "ui/fonts" "app" "net"
     INCLUDE_DIRS "."
     REQUIRES     nvs_flash
                  esp_system
@@ -16,6 +16,11 @@ idf_component_register(
                  esp_driver_gpio
                  esp_driver_i2c
                  esp_driver_spi
+                 esp_wifi
+                 esp_netif
+                 esp_event
+                 esp_http_server
+                 lwip
                  heap
                  log
                  freertos

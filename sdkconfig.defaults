@@ -35,3 +35,10 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 
 # ---- Logging ----
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# ---- Wi-Fi / network (Step 9) ----
+# Wi-Fi and TCP/IP buffers may live in PSRAM: keeps internal RAM
+# free for TLS (MQTT) later.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Phones send long HTTP headers to the setup page (default 512 -> errors)
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

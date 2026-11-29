@@ -29,6 +29,7 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b)
 bool init();                 // allocate buffers
 void invalidate();           // panel content unknown: next flush sends all
 bool flush();                // send changed areas; false on SPI error
+int  last_flush_bytes();     // bytes sent by the last flush (diagnostics)
 
 // ---------------------------------------------------------
 // SECTION: Shapes

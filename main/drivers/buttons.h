@@ -52,6 +52,10 @@ bool next_event(Event& out);
 // True while the button is (debounced) held down.
 bool is_held(Id id);
 
+// Direct pin read, no debounce. For start-up checks (before the
+// app loop runs update()), e.g. "WIFI_SETUP held while powering on".
+bool raw_down(Id id);
+
 // Readable names for logs.
 const char* name(Id id);
 const char* name(Type type);

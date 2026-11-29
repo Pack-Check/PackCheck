@@ -18,6 +18,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_app_desc.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 
 static const char* TAG = "ui";
@@ -123,6 +124,54 @@ void collect()
 }
 
 // ---------------------------------------------------------
+// SECTION: Load measurement (diagnostics)
+//   Every frame: draw time (CPU builds the page in memory) and send
+//   time (SPI DMA moves changed pixels; the CPU mostly waits, free
+//   for other tasks). One line per page change, and a summary every
+//   LOAD_REPORT_MS while frames are being drawn.
+// ---------------------------------------------------------
+constexpr uint32_t LOAD_REPORT_MS = 30000;
+
+struct Load {
+    int     frames;
+    int64_t draw_us, send_us, draw_max, send_max;
+    int64_t since;
+};
+Load s_load = {};
+
+void load_frame(ui::Page page, ui::Page prev, int64_t draw_us, int64_t send_us)
+{
+    s_load.frames++;
+    s_load.draw_us += draw_us;
+    s_load.send_us += send_us;
+    if (draw_us > s_load.draw_max) s_load.draw_max = draw_us;
+    if (send_us > s_load.send_max) s_load.send_max = send_us;
+    if (page != prev) {
+        ESP_LOGI(TAG, "Frame %s: draw %.1f ms, send %.1f ms (%d KB changed)",
+                 ui::name(page), draw_us / 1000.0, send_us / 1000.0,
+                 gfx::last_flush_bytes() / 1024);
+    }
+}
+
+void load_report()
+{
+    int64_t now = esp_timer_get_time();
+    if (s_load.since == 0) s_load.since = now;
+    int64_t span = now - s_load.since;
+    if (span < (int64_t)LOAD_REPORT_MS * 1000) return;
+    if (s_load.frames) {
+        ESP_LOGI(TAG, "LOAD last %lld s: %d frames | draw avg %.1f max %.1f ms | "
+                      "send avg %.1f max %.1f ms | CPU for drawing %.2f%% of one core",
+                 span / 1000000, s_load.frames,
+                 s_load.draw_us / 1000.0 / s_load.frames, s_load.draw_max / 1000.0,
+                 s_load.send_us / 1000.0 / s_load.frames, s_load.send_max / 1000.0,
+                 100.0 * s_load.draw_us / span);
+    }
+    s_load = {};
+    s_load.since = now;
+}
+
+// ---------------------------------------------------------
 // SECTION: UI task (drawing + display power)
 // ---------------------------------------------------------
 void ui_task(void*)
@@ -156,9 +205,18 @@ void ui_task(void*)
             fresh = true;
         }
 
+        load_report();
         if (fresh || !drawn || memcmp(&m, &last, sizeof m) != 0) {
+            int64_t t0 = esp_timer_get_time();
             screens::draw(m);
+            int64_t t1 = esp_timer_get_time();
             if (!gfx::flush()) ESP_LOGW(TAG, "Display write failed");
+            int64_t t2 = esp_timer_get_time();
+            load_frame(m.page, drawn ? last.page : ui::Page::Boot, t1 - t0, t2 - t1);
+            if (fresh && m.page == ui::Page::Boot) {
+                ESP_LOGI(TAG, "Frame BOOT: draw %.1f ms, send %.1f ms (%d KB)",
+                         (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, gfx::last_flush_bytes() / 1024);
+            }
             memcpy(&last, &m, sizeof m);
             drawn = true;
             if (fresh) ili9341::display_on();       // first frame ready: light up
@@ -290,7 +348,14 @@ bool screen_on() { return s_on; }
 
 void set_floor(int floor)   { s_m.floor = floor; }
 void set_task_stage(uint8_t s) { s_m.task_stage = s; }
-void set_wifi(bool on)      { s_m.wifi = on; }
+void set_wifi(WifiView w)   { s_m.wifi = w; }
+
+void show_wifi_setup(const char* hotspot, const char* password)
+{
+    snprintf(s_m.setup_ap, sizeof s_m.setup_ap, "%s", hotspot);
+    snprintf(s_m.setup_pass, sizeof s_m.setup_pass, "%s", password);
+    enter(Page::WifiSetup);
+}
 
 void set_calibration_result(bool ok, const char* message)
 {
@@ -310,6 +375,7 @@ const char* name(Page p)
         case Page::Calibration:      return "CALIBRATION";
         case Page::NeedsCalibration: return "NEEDS_CALIBRATION";
         case Page::SensorFault:      return "SENSOR_FAULT";
+        case Page::WifiSetup:        return "WIFI_SETUP";
     }
     return "?";
 }

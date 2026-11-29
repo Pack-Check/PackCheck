@@ -32,13 +32,17 @@ constexpr int CX = W / 2;
 // ---------------------------------------------------------
 // SECTION: Shared pieces
 // ---------------------------------------------------------
-void wifi_icon(int cx, int base_y, bool on)
+// White = connected (has an IP). Any other state: dim + slash, so
+// "no Wi-Fi" is obvious at a glance. The Home hint text tells which.
+void wifi_icon(int cx, int base_y, ui::WifiView w)
 {
+    bool on = w == ui::WifiView::Connected;
     uint16_t c = on ? TEXT : LINE;
     fill_circle(cx, base_y - 1, 2, c);
     arc_up(cx, base_y + 1, 8, 2, c);
     arc_up(cx, base_y + 1, 13, 2, c);
-    if (!on) line(cx - 8, base_y - 12, cx + 8, base_y + 2, 2, MUTED);
+    if (!on) line(cx - 8, base_y - 12, cx + 8, base_y + 2, 2,
+                  w == ui::WifiView::WrongPassword ? AMBER : MUTED);
 }
 
 void battery_icon(int x, int y, int pct, bool low)
@@ -143,7 +147,12 @@ void home(const Model& m)
         case ui::Occ::Empty:  pill(CX, 206, 176, CARD, TEXT, "Cart empty");  break;
         default:              pill(CX, 206, 176, CARD, MUTED, "Checking...");  break;
     }
-    text_center(CX, 284, FONT_16, MUTED, "Waiting for a request");
+    switch (m.wifi) {
+        case ui::WifiView::Connected:     text_center(CX, 284, FONT_16, MUTED, "Waiting for a request");  break;
+        case ui::WifiView::Connecting:    text_center(CX, 284, FONT_16, MUTED, "Connecting to Wi-Fi..."); break;
+        case ui::WifiView::WrongPassword: text_center(CX, 284, FONT_16, AMBER, "Wi-Fi password wrong?");  break;
+        default:                          text_center(CX, 284, FONT_16, MUTED, "Wi-Fi not set up");       break;
+    }
 }
 
 void request(const Model& m)
@@ -261,6 +270,26 @@ void sensor_fault(const Model& m)
     text_center(CX, 270, FONT_16, MUTED, "Contact maintenance");
 }
 
+void wifi_setup(const Model& m)
+{
+    text_center(CX, 12, FONT_22, GOLD, "WI-FI SETUP");
+
+    card(14, 50, W - 28, 112);
+    text(28, 60, FONT_16, MUTED, "1. On the phone, join:");
+    text_center(CX, 84, FONT_22, TEXT, m.setup_ap);
+    char p[40];
+    snprintf(p, sizeof p, "Password: %s", m.setup_pass);
+    text_center(CX, 122, FONT_16, GOLD, p);
+
+    card(14, 172, W - 28, 80);
+    text(28, 182, FONT_16, MUTED, "2. The page opens itself,");
+    text(28, 204, FONT_16, MUTED, "   or go to:");
+    text_center(CX, 226, FONT_16, TEXT, "192.168.4.1");
+
+    text_center(CX, 270, FONT_16, MUTED, "Hold WI-FI SETUP 2 s");
+    text_center(CX, 290, FONT_16, MUTED, "to cancel");
+}
+
 } // namespace
 
 namespace screens {
@@ -277,6 +306,7 @@ void draw(const Model& m)
         case ui::Page::Calibration:      calibration(m);       break;
         case ui::Page::NeedsCalibration: needs_calibration(m); break;
         case ui::Page::SensorFault:      sensor_fault(m);      break;
+        case ui::Page::WifiSetup:        wifi_setup(m);        break;
     }
 }
 

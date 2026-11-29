@@ -165,6 +165,12 @@ bool is_held(Id id)
     return i >= 0 && i < COUNT && s_state[i].stable_down;
 }
 
+bool raw_down(Id id)
+{
+    int i = static_cast<int>(id);
+    return i >= 0 && i < COUNT && read_down(i);
+}
+
 // ---------------------------------------------------------
 // SECTION: Names for logs
 // ---------------------------------------------------------

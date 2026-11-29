@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 8 - + task logic (request, accept, pick up, deliver, auto-complete)
+ * Step    : 9a - + Wi-Fi (net task on core 0, setup hotspot, fast reconnect)
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.
@@ -16,6 +16,7 @@
 #include "core/system_info.h"
 #include "core/heartbeat.h"
 #include "core/app_task.h"
+#include "net/net_task.h"
 
 static const char* TAG = "main";
 
@@ -66,6 +67,10 @@ extern "C" void app_main(void)
 
     if (!app_task::start()) {
         ESP_LOGE(TAG, "Startup failed: app task");
+    }
+
+    if (!net_task::start()) {
+        ESP_LOGE(TAG, "Startup failed: net task");
     }
 
     confirm_firmware_ok();

@@ -13,6 +13,7 @@
 #include "services/occupancy.h"
 #include "ui/ui.h"
 #include "app/task.h"
+#include "net/wifi.h"
 #include "core/clock.h"
 
 #include <cstring>
@@ -64,7 +65,8 @@ void print_cal_readout()
 
 // ---------------------------------------------------------
 // SECTION: Cart health and "which page now"
-//   Priority: sensor fault > calibration needed > task > home.
+//   Priority: Wi-Fi setup (technician asked) > sensor fault >
+//             calibration needed > task > home.
 //   Faults show even in the middle of a task; the task is kept
 //   (paused) and its page comes back once the fault is fixed.
 // ---------------------------------------------------------
@@ -114,7 +116,9 @@ void show_rest_page()
     bool fault = s_sensor_fault || !calibration::is_valid();
     if (fault && task::state() == task::State::WaitingForAccept) buzzer::stop();
 
-    if (s_sensor_fault)                ui::show_sensor_fault("Distance sensors not responding");
+    if (wifi::status() == wifi::Status::Setup)
+        ui::show_wifi_setup(wifi::setup_ap_name(), wifi::setup_ap_password());
+    else if (s_sensor_fault)           ui::show_sensor_fault("Distance sensors not responding");
     else if (!calibration::is_valid()) ui::show_needs_calibration(s_position_changed);
     else if (task::active())           show_task_page();
     else                               ui::show_home();
@@ -195,10 +199,66 @@ void handle_accept(buttons::Type type)
 }
 
 // ---------------------------------------------------------
+// SECTION: Wi-Fi setup (same as v1: only at power-on)
+//   Hold WIFI_SETUP while powering on, keep holding until the
+//   confirm beep (BOOT_SETUP_HOLD_MS). During setup, holding
+//   WIFI_SETUP 2 s cancels it. While running, WIFI_SETUP can never
+//   start setup: an accidental press must not take the cart off
+//   the network.
+// ---------------------------------------------------------
+constexpr uint32_t BOOT_SETUP_HOLD_MS = 2000;
+bool s_ignore_wifi_btn = false;    // still held from the boot check
+
+bool boot_setup_requested()
+{
+    if (!buttons::raw_down(buttons::Id::WifiSetup)) return false;
+    ESP_LOGI(TAG, "WIFI_SETUP held at power-on: keep holding for Wi-Fi setup...");
+    uint32_t t0 = clock_ms::now();
+    while (!clock_ms::elapsed(t0, BOOT_SETUP_HOLD_MS)) {
+        if (!buttons::raw_down(buttons::Id::WifiSetup)) {
+            ESP_LOGI(TAG, "Released too early: normal start");
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
+}
+
+void handle_wifi_setup_button()
+{
+    if (wifi::status() == wifi::Status::Setup) {
+        ESP_LOGI(TAG, "Wi-Fi setup cancelled");
+        wifi::cancel_setup();
+        buzzer::play(buzzer::Pattern::Confirm);
+    } else {
+        ESP_LOGI(TAG, "Wi-Fi setup: hold WIFI_SETUP while powering on");
+    }
+}
+
+void monitor_wifi()
+{
+    static wifi::Status last = wifi::Status::Connecting;
+    static bool first = true;
+    static bool last_pw = false;
+    wifi::Status st = wifi::status();
+    bool pw = wifi::password_rejected();
+    if (!first && st == last && pw == last_pw) return;
+    last_pw = pw;
+
+    ui::set_wifi(st == wifi::Status::Connected     ? ui::WifiView::Connected
+               : st == wifi::Status::NoCredentials ? ui::WifiView::NotSetUp
+               : pw                                ? ui::WifiView::WrongPassword
+                                                   : ui::WifiView::Connecting);
+    bool page_change = st == wifi::Status::Setup || (!first && last == wifi::Status::Setup);
+    if (page_change && !s_cal_mode) show_rest_page();
+    last = st;
+    first = false;
+}
+
+// ---------------------------------------------------------
 // SECTION: TEST (temporary, until MQTT delivers real requests)
 //   WIFI_SETUP click      -> fake request (alternates check-out /
 //                            check-in)
-//   WIFI_SETUP long press -> fuel gauge quick-start
 //   DISPLAY_WAKE long     -> DIAG: buzzer pin held HIGH until release
 // ---------------------------------------------------------
 void fake_request()
@@ -215,6 +275,13 @@ void fake_request()
 
 void handle_button(const buttons::Event& ev)
 {
+    // The boot-check hold continues into the loop: ignore it until
+    // the technician lets go, so it can't cancel the setup it started.
+    if (s_ignore_wifi_btn && ev.id == buttons::Id::WifiSetup) {
+        if (ev.type == buttons::Type::Released) s_ignore_wifi_btn = false;
+        return;
+    }
+
     if (ev.type == buttons::Type::Released) {
         if (ev.id == buttons::Id::DisplayWake && ev.held_ms >= 2000) {
             buzzer::force(false);   // end DIAG
@@ -240,7 +307,7 @@ void handle_button(const buttons::Event& ev)
 
         case Id::WifiSetup:
             if (ev.type == Type::Click)     fake_request();
-            if (ev.type == Type::LongPress) battery::quick_start();
+            if (ev.type == Type::LongPress) handle_wifi_setup_button();
             break;
 
         case Id::CalibrationPage:
@@ -417,6 +484,7 @@ void app_loop(void*)
         }
 
         monitor_sensors();
+        monitor_wifi();
         task::set_paused(!cart_ready());
         handle_task_event(task::update(occupancy::state(), motion::state()));
 
@@ -472,6 +540,13 @@ bool start()
     ok &= ui::init();               // first: logo on screen while the rest starts
     ok &= buttons::init();
     ok &= buzzer::init();
+
+    if (boot_setup_requested()) {
+        ESP_LOGI(TAG, "Wi-Fi SETUP requested at power-on (release the button)");
+        wifi::request_setup();          // the net task starts the hotspot
+        buzzer::play(buzzer::Pattern::Confirm);
+        s_ignore_wifi_btn = true;
+    }
 
     // I2C bus + sensors. Failures are logged; the cart keeps running.
     if (i2c_bus::init()) {

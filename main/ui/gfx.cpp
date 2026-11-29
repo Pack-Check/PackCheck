@@ -22,19 +22,24 @@ uint16_t* s_fb    = nullptr;   // what we draw      (PSRAM)
 uint16_t* s_shown = nullptr;   // what panel shows  (PSRAM)
 uint16_t* s_dma   = nullptr;   // one band, swapped (internal, DMA)
 bool      s_all_dirty = true;
+int       s_last_bytes = 0;
 
 // ---------------------------------------------------------
 // SECTION: Pixel helpers
 // ---------------------------------------------------------
 inline bool inside(int x, int y) { return x >= 0 && y >= 0 && x < gfx::W && y < gfx::H; }
 
+// Fast x/255 for x in 0..65025 (exact), avoids a division per channel.
+inline int div255(int x) { return (x + 1 + (x >> 8)) >> 8; }
+
 inline uint16_t blend(uint16_t bg, uint16_t fg, int a)   // a = 0..255
 {
     if (a >= 255) return fg;
     if (a <= 0)   return bg;
-    int r = ((fg >> 11) * a + (bg >> 11) * (255 - a)) / 255;
-    int g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (255 - a)) / 255;
-    int b = ((fg & 31) * a + (bg & 31) * (255 - a)) / 255;
+    int na = 255 - a;
+    int r = div255((fg >> 11) * a + (bg >> 11) * na);
+    int g = div255(((fg >> 5) & 63) * a + ((bg >> 5) & 63) * na);
+    int b = div255((fg & 31) * a + (bg & 31) * na);
     return uint16_t((r << 11) | (g << 5) | b);
 }
 
@@ -94,9 +99,12 @@ void invalidate() { s_all_dirty = true; }
 // ---------------------------------------------------------
 // SECTION: Flush (send only changed bands)
 // ---------------------------------------------------------
+int last_flush_bytes() { return s_last_bytes; }
+
 bool flush()
 {
     if (!s_fb) return false;
+    s_last_bytes = 0;
     for (int y0 = 0; y0 < H; y0 += BAND) {
         int rows = std::min(BAND, H - y0);
         int lo = W, hi = -1;                          // changed columns
@@ -116,6 +124,7 @@ bool flush()
             for (int x = 0; x < w; x++) *out++ = uint16_t((src[x] >> 8) | (src[x] << 8));
             memcpy(s_shown + y * W + lo, src, w * 2);
         }
+        s_last_bytes += w * rows * 2;
         if (!ili9341::write_area(lo, y0, w, rows, s_dma)) {
             s_all_dirty = true;
             return false;
@@ -130,7 +139,10 @@ bool flush()
 // ---------------------------------------------------------
 void clear(uint16_t c)
 {
-    for (int i = 0; i < W * H; i++) s_fb[i] = c;
+    // Two pixels per write (the buffer lives in PSRAM: fewer accesses)
+    uint32_t c2 = (uint32_t(c) << 16) | c;
+    uint32_t* p = reinterpret_cast<uint32_t*>(s_fb);
+    for (int i = 0; i < W * H / 2; i++) p[i] = c2;
 }
 
 void fill_rect(int x, int y, int w, int h, uint16_t c)
@@ -144,16 +156,23 @@ void fill_rect(int x, int y, int w, int h, uint16_t c)
 void fill_round_rect(int x, int y, int w, int h, int r, uint16_t c)
 {
     r = std::min(r, std::min(w, h) / 2);
-    float l = x + r, t = y + r, rr = x + w - r, b = y + h - r;
-    shape(x, y, x + w - 1, y + h - 1, c, [=](float px, float py) {
-        float dx = std::max(std::max(l - px, px - rr), 0.0f);
-        float dy = std::max(std::max(t - py, py - b), 0.0f);
-        if (dx == 0 && dy == 0) {                          // straight part
-            float e = std::min(std::min(px - x, x + w - px), std::min(py - y, y + h - py));
-            return e;
-        }
-        return r - std::sqrt(dx * dx + dy * dy);
-    });
+    if (r <= 0) { fill_rect(x, y, w, h, c); return; }
+
+    // Straight parts: plain fills (edges are on whole pixels, no smoothing needed)
+    fill_rect(x + r, y, w - 2 * r, h, c);            // middle column, full height
+    fill_rect(x, y + r, r, h - 2 * r, c);            // left strip
+    fill_rect(x + w - r, y + r, r, h - 2 * r, c);    // right strip
+
+    // Only the four corners get the smooth (anti-aliased) edge
+    auto corner = [&](int bx, int by, float cx, float cy) {
+        shape(bx, by, bx + r - 1, by + r - 1, c, [=](float px, float py) {
+            return r - std::hypot(px - cx, py - cy);
+        });
+    };
+    corner(x,         y,         x + r,     y + r);
+    corner(x + w - r, y,         x + w - r, y + r);
+    corner(x,         y + h - r, x + r,     y + h - r);
+    corner(x + w - r, y + h - r, x + w - r, y + h - r);
 }
 
 void fill_circle(int cx, int cy, int r, uint16_t c)

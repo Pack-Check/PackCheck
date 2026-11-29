@@ -20,7 +20,10 @@ enum class Page : uint8_t {
     Calibration,       // technician: live sensors + calibrate
     NeedsCalibration,  // not calibrated / sensor position changed
     SensorFault,       // distance sensors not working
+    WifiSetup,         // setup hotspot running: how to connect a phone
 };
+
+enum class WifiView : uint8_t { NotSetUp, Connecting, Connected, WrongPassword };
 
 struct TaskInfo {
     int  floor;        // destination floor
@@ -37,7 +40,7 @@ struct Model {
 
     // Home / status bar
     int  floor;              // -1 = unknown
-    bool wifi;
+    WifiView wifi;
     int  battery_pct;        // -1 = unknown
     bool battery_low;
     Occ  occ;
@@ -59,6 +62,10 @@ struct Model {
     // NeedsCalibration / SensorFault pages
     bool position_changed;
     char fault[40];
+
+    // Wi-Fi setup page
+    char setup_ap[24];       // hotspot name
+    char setup_pass[16];     // hotspot password
 
     // Boot page
     char version[40];        // "v" + app version (up to 31 chars)
