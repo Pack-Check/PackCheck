@@ -111,7 +111,7 @@ public class MqttService implements MqttCallback {
         }
     }
 
-    private void subscribeToTopics() throws MqttException {
+    void subscribeToTopics() throws MqttException {
 
         mqttClient.subscribe(
                 mqttConfig.getTopics().getStatus(),
@@ -336,6 +336,18 @@ public class MqttService implements MqttCallback {
             System.out.println(
                     "MQTT reconnected."
             );
+
+            try {
+
+                subscribeToTopics();
+
+            } catch (MqttException e) {
+
+                System.err.println(
+                        "Failed to restore MQTT subscriptions after reconnect: "
+                                + e.getMessage()
+                );
+            }
 
         } else {
 
