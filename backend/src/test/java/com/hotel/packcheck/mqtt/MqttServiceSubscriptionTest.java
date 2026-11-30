@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -221,6 +222,51 @@ class MqttServiceSubscriptionTest {
         verify(mqttClient, times(1)).subscribe(eq(STATUS_TOPIC), eq(1));
     }
 
+    @Test
+    void shutdownWaitsForInFlightRetryBeforeStoppingScheduler() throws Exception {
+
+        CountDownLatch retryEnteredSubscribe = new CountDownLatch(1);
+        CountDownLatch allowRetryToFail = new CountDownLatch(1);
+
+        doThrow(new MqttException(MqttException.REASON_CODE_CLIENT_EXCEPTION))
+                .doAnswer(invocation -> {
+                    retryEnteredSubscribe.countDown();
+                    assertTrue(allowRetryToFail.await(5, TimeUnit.SECONDS));
+                    throw new MqttException(MqttException.REASON_CODE_CLIENT_EXCEPTION);
+                })
+                .when(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
+
+        service.connectComplete(true, "ssl://broker:8883");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> retry = executor.submit(scheduler::runPending);
+            assertTrue(retryEnteredSubscribe.await(5, TimeUnit.SECONDS));
+
+            CountDownLatch shutdownStarted = new CountDownLatch(1);
+            Future<?> shutdown = executor.submit(() -> {
+                shutdownStarted.countDown();
+                service.shutdown();
+            });
+            assertTrue(shutdownStarted.await(5, TimeUnit.SECONDS));
+            assertThrows(
+                    TimeoutException.class,
+                    () -> shutdown.get(100, TimeUnit.MILLISECONDS)
+            );
+
+            allowRetryToFail.countDown();
+            retry.get(5, TimeUnit.SECONDS);
+            shutdown.get(5, TimeUnit.SECONDS);
+        } finally {
+            allowRetryToFail.countDown();
+            executor.shutdownNow();
+        }
+
+        assertTrue(scheduler.shutdown);
+        assertEquals(0, scheduler.pendingCount());
+        verify(mqttClient, times(2)).subscribe(eq(STATUS_TOPIC), eq(1));
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
@@ -244,10 +290,13 @@ class MqttServiceSubscriptionTest {
         }
 
         private final List<ScheduledTask> tasks = new ArrayList<>();
-        private boolean shutdown;
+        private volatile boolean shutdown;
 
         @Override
         public Future<?> schedule(Runnable task, long delaySeconds) {
+            if (shutdown) {
+                throw new RejectedExecutionException();
+            }
             ScheduledTask scheduled = new ScheduledTask(task, delaySeconds);
             tasks.add(scheduled);
             return scheduled.future;

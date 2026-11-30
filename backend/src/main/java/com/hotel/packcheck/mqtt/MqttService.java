@@ -57,6 +57,7 @@ public class MqttService implements MqttCallback {
             new ConcurrentHashMap<>();
     private final AtomicLong reconnectGeneration = new AtomicLong(0L);
     private final Object subscriptionLock = new Object();
+    private boolean shuttingDown;
 
     private volatile int maxRetryAttempts = DEFAULT_MAX_RETRY_ATTEMPTS;
     private volatile long retryDelaySeconds = DEFAULT_RETRY_DELAY_SECONDS;
@@ -388,6 +389,11 @@ public class MqttService implements MqttCallback {
 
         synchronized (subscriptionLock) {
 
+            if (shuttingDown) {
+
+                return;
+            }
+
             cancelPendingRetries();
 
             long generation = reconnectGeneration.incrementAndGet();
@@ -418,7 +424,7 @@ public class MqttService implements MqttCallback {
 
         synchronized (subscriptionLock) {
 
-            if (generation != reconnectGeneration.get()) {
+            if (shuttingDown || generation != reconnectGeneration.get()) {
 
                 return;
             }
@@ -488,9 +494,14 @@ public class MqttService implements MqttCallback {
     @PreDestroy
     public void shutdown() {
 
-        cancelPendingRetries();
+        synchronized (subscriptionLock) {
 
-        retryScheduler.shutdownNow();
+            shuttingDown = true;
+
+            cancelPendingRetries();
+
+            retryScheduler.shutdownNow();
+        }
     }
 
     private static final class TopicRetryState {
