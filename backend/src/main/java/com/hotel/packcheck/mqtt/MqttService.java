@@ -10,6 +10,7 @@ import com.hotel.packcheck.service.CartFloorStateService;
 import com.hotel.packcheck.service.FirebaseRealtimeService;
 import com.hotel.packcheck.service.FloorConfigurationService;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.eclipse.paho.mqttv5.client.IMqttToken;
 import org.eclipse.paho.mqttv5.client.MqttCallback;
 import org.eclipse.paho.mqttv5.client.MqttClient;
@@ -25,8 +26,16 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class MqttService implements MqttCallback {
@@ -40,6 +49,19 @@ public class MqttService implements MqttCallback {
 
     private MqttClient mqttClient;
 
+    private static final int DEFAULT_MAX_RETRY_ATTEMPTS = 3;
+    private static final long DEFAULT_RETRY_DELAY_SECONDS = 2L;
+
+    private final SubscriptionRetryScheduler retryScheduler;
+    private final Map<String, TopicRetryState> retryStates =
+            new ConcurrentHashMap<>();
+    private final AtomicLong reconnectGeneration = new AtomicLong(0L);
+    private final Object subscriptionLock = new Object();
+    private boolean shuttingDown;
+
+    private volatile int maxRetryAttempts = DEFAULT_MAX_RETRY_ATTEMPTS;
+    private volatile long retryDelaySeconds = DEFAULT_RETRY_DELAY_SECONDS;
+
     public MqttService(
             MqttConfig mqttConfig,
             FloorConfigurationService floorConfigurationService,
@@ -48,12 +70,33 @@ public class MqttService implements MqttCallback {
             CartFloorStateService cartFloorStateService,
             CartRepository cartRepository) {
 
+        this(
+                mqttConfig,
+                floorConfigurationService,
+                objectMapper,
+                firebaseRealtimeService,
+                cartFloorStateService,
+                cartRepository,
+                new ExecutorRetryScheduler()
+        );
+    }
+
+    MqttService(
+            MqttConfig mqttConfig,
+            FloorConfigurationService floorConfigurationService,
+            ObjectMapper objectMapper,
+            FirebaseRealtimeService firebaseRealtimeService,
+            CartFloorStateService cartFloorStateService,
+            CartRepository cartRepository,
+            SubscriptionRetryScheduler retryScheduler) {
+
         this.mqttConfig = mqttConfig;
         this.floorConfigurationService = floorConfigurationService;
         this.objectMapper = objectMapper;
         this.firebaseRealtimeService = firebaseRealtimeService;
         this.cartFloorStateService = cartFloorStateService;
         this.cartRepository = cartRepository;
+        this.retryScheduler = retryScheduler;
     }
 
     @PostConstruct
@@ -113,28 +156,23 @@ public class MqttService implements MqttCallback {
 
     private void subscribeToTopics() throws MqttException {
 
-        mqttClient.subscribe(
-                mqttConfig.getTopics().getStatus(),
-                1
-        );
+        for (String topic : requiredTopics()) {
 
-        mqttClient.subscribe(
-                mqttConfig.getTopics().getTask(),
-                1
-        );
-
-        mqttClient.subscribe(
-                mqttConfig.getTopics().getFloor(),
-                1
-        );
-
-        mqttClient.subscribe(
-                mqttConfig.getTopics().getMode(),
-                1
-        );
+            mqttClient.subscribe(topic, 1);
+        }
 
         System.out.println(
                 "Subscribed to PackCheck MQTT topics."
+        );
+    }
+
+    private List<String> requiredTopics() {
+
+        return List.of(
+                mqttConfig.getTopics().getStatus(),
+                mqttConfig.getTopics().getTask(),
+                mqttConfig.getTopics().getFloor(),
+                mqttConfig.getTopics().getMode()
         );
     }
 
@@ -337,11 +375,174 @@ public class MqttService implements MqttCallback {
                     "MQTT reconnected."
             );
 
+            restoreSubscriptionsAfterReconnect();
+
         } else {
 
             System.out.println(
                     "MQTT connection established."
             );
+        }
+    }
+
+    private void restoreSubscriptionsAfterReconnect() {
+
+        synchronized (subscriptionLock) {
+
+            if (shuttingDown) {
+
+                return;
+            }
+
+            cancelPendingRetries();
+
+            long generation = reconnectGeneration.incrementAndGet();
+
+            for (String topic : requiredTopics()) {
+
+                subscribeTopic(topic, generation);
+            }
+        }
+    }
+
+    private void cancelPendingRetries() {
+
+        for (TopicRetryState state : retryStates.values()) {
+
+            Future<?> pending = state.pendingRetry;
+
+            if (pending != null) {
+
+                pending.cancel(false);
+            }
+        }
+
+        retryStates.clear();
+    }
+
+    private void subscribeTopic(String topic, long generation) {
+
+        synchronized (subscriptionLock) {
+
+            if (shuttingDown || generation != reconnectGeneration.get()) {
+
+                return;
+            }
+
+            try {
+
+                mqttClient.subscribe(topic, 1);
+
+                retryStates.remove(topic);
+
+            } catch (MqttException exception) {
+
+                handleSubscriptionFailure(topic, generation, exception);
+            }
+        }
+    }
+
+    private void handleSubscriptionFailure(
+            String topic,
+            long generation,
+            MqttException exception) {
+
+        System.err.println(
+                "Failed to subscribe to MQTT topic '"
+                        + topic
+                        + "' after reconnect: "
+                        + exception.getMessage()
+        );
+
+        if (generation != reconnectGeneration.get()) {
+
+            return;
+        }
+
+        TopicRetryState state =
+                retryStates.computeIfAbsent(
+                        topic,
+                        key -> new TopicRetryState()
+                );
+
+        int failures = state.failures.incrementAndGet();
+
+        if (failures >= maxRetryAttempts) {
+
+            System.err.println(
+                    "Giving up restoring MQTT subscription for topic '"
+                            + topic
+                            + "' after "
+                            + failures
+                            + " failed attempts."
+            );
+
+            state.pendingRetry = null;
+
+            return;
+        }
+
+        Future<?> pending =
+                retryScheduler.schedule(
+                        () -> subscribeTopic(topic, generation),
+                        retryDelaySeconds
+                );
+
+        state.pendingRetry = pending;
+    }
+
+    @PreDestroy
+    public void shutdown() {
+
+        synchronized (subscriptionLock) {
+
+            shuttingDown = true;
+
+            cancelPendingRetries();
+
+            retryScheduler.shutdownNow();
+        }
+    }
+
+    private static final class TopicRetryState {
+
+        private final AtomicInteger failures = new AtomicInteger(0);
+
+        private volatile Future<?> pendingRetry;
+    }
+
+    interface SubscriptionRetryScheduler {
+
+        Future<?> schedule(Runnable task, long delaySeconds);
+
+        void shutdownNow();
+    }
+
+    private static final class ExecutorRetryScheduler
+            implements SubscriptionRetryScheduler {
+
+        private final ScheduledExecutorService delegate =
+                Executors.newSingleThreadScheduledExecutor(runnable -> {
+                    Thread thread =
+                            new Thread(runnable, "mqtt-subscription-retry");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+
+        @Override
+        public Future<?> schedule(Runnable task, long delaySeconds) {
+
+            return delegate.schedule(
+                    task,
+                    delaySeconds,
+                    TimeUnit.SECONDS
+            );
+        }
+
+        @Override
+        public void shutdownNow() {
+
+            delegate.shutdownNow();
         }
     }
 
