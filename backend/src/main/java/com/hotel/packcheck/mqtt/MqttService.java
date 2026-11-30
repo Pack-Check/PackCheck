@@ -10,7 +10,6 @@ import com.hotel.packcheck.service.CartFloorStateService;
 import com.hotel.packcheck.service.FirebaseRealtimeService;
 import com.hotel.packcheck.service.FloorConfigurationService;
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import org.eclipse.paho.mqttv5.client.IMqttToken;
 import org.eclipse.paho.mqttv5.client.MqttCallback;
 import org.eclipse.paho.mqttv5.client.MqttClient;
@@ -28,10 +27,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 public class MqttService implements MqttCallback {
@@ -44,21 +39,6 @@ public class MqttService implements MqttCallback {
     private final FirebaseRealtimeService firebaseRealtimeService;
 
     private MqttClient mqttClient;
-
-    private static final int DEFAULT_MAX_RETRY_ATTEMPTS = 3;
-    private static final long DEFAULT_RETRY_DELAY_SECONDS = 2L;
-
-    private final ScheduledExecutorService subscriptionRetryScheduler =
-            Executors.newSingleThreadScheduledExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "mqtt-subscription-retry");
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    private final AtomicInteger reconnectRetryFailures = new AtomicInteger(0);
-
-    private volatile int maxRetryAttempts = DEFAULT_MAX_RETRY_ATTEMPTS;
-    private volatile long retryDelaySeconds = DEFAULT_RETRY_DELAY_SECONDS;
 
     public MqttService(
             MqttConfig mqttConfig,
@@ -357,9 +337,14 @@ public class MqttService implements MqttCallback {
                     "MQTT reconnected."
             );
 
-            reconnectRetryFailures.set(0);
-
-            restoreSubscriptionsSafely();
+            try {
+                subscribeToTopics();
+            } catch (MqttException e) {
+                System.err.println(
+                        "Failed to restore MQTT subscriptions after reconnect: "
+                                + e.getMessage()
+                );
+            }
 
         } else {
 
@@ -367,54 +352,6 @@ public class MqttService implements MqttCallback {
                     "MQTT connection established."
             );
         }
-    }
-
-    private void restoreSubscriptionsSafely() {
-
-        try {
-
-            subscribeToTopics();
-
-            reconnectRetryFailures.set(0);
-
-        } catch (MqttException e) {
-
-            handleSubscriptionRestoreFailure(e);
-        }
-    }
-
-    private void handleSubscriptionRestoreFailure(MqttException exception) {
-
-        System.err.println(
-                "Failed to restore MQTT subscriptions after reconnect: "
-                        + exception.getMessage()
-        );
-
-        int failures =
-                reconnectRetryFailures.incrementAndGet();
-
-        if (failures >= maxRetryAttempts) {
-
-            System.err.println(
-                    "Giving up restoring MQTT subscriptions after "
-                            + failures
-                            + " failed attempts."
-            );
-
-            return;
-        }
-
-        subscriptionRetryScheduler.schedule(
-                this::restoreSubscriptionsSafely,
-                retryDelaySeconds,
-                TimeUnit.SECONDS
-        );
-    }
-
-    @PreDestroy
-    public void shutdown() {
-
-        subscriptionRetryScheduler.shutdownNow();
     }
 
     @Override
