@@ -3,6 +3,7 @@ package com.hotel.packcheck.mqtt;
 import com.hotel.packcheck.config.MqttConfig;
 import org.eclipse.paho.mqttv5.client.MqttClient;
 import org.eclipse.paho.mqttv5.common.MqttException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -60,6 +62,11 @@ class MqttServiceSubscriptionTest {
         clientField.set(service, mqttClient);
     }
 
+    @AfterEach
+    void tearDown() {
+        service.shutdown();
+    }
+
     @Test
     void initialConnectionDoesNotSubscribeAgainFromConnectComplete() throws Exception {
 
@@ -81,16 +88,18 @@ class MqttServiceSubscriptionTest {
     }
 
     @Test
-    void reconnectSubscriptionFailureDoesNotEscapeCallback() throws Exception {
+    void failureForOneTopicDoesNotSkipOtherTopicsAndRetriesFailedTopic() throws Exception {
 
         doThrow(new MqttException(MqttException.REASON_CODE_CLIENT_EXCEPTION))
-                .when(mqttClient).subscribe(anyString(), anyInt());
+                .when(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
 
         assertDoesNotThrow(() ->
                 service.connectComplete(true, "ssl://broker:8883")
         );
 
-        verify(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
-        verify(mqttClient, never()).subscribe(eq(TASK_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(TASK_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(FLOOR_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(MODE_TOPIC), eq(1));
+        verify(mqttClient, timeout(6000).times(3)).subscribe(eq(STATUS_TOPIC), eq(1));
     }
 }
