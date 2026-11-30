@@ -10,10 +10,16 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -150,6 +156,51 @@ class MqttServiceSubscriptionTest {
 
         verify(mqttClient, times(2)).subscribe(eq(STATUS_TOPIC), eq(1));
         assertEquals(1, scheduler.pendingCount());
+    }
+
+    @Test
+    void reconnectWaitsForAnInFlightRetrySubscription() throws Exception {
+
+        CountDownLatch retryEnteredSubscribe = new CountDownLatch(1);
+        CountDownLatch allowRetryToFinish = new CountDownLatch(1);
+
+        doThrow(new MqttException(MqttException.REASON_CODE_CLIENT_EXCEPTION))
+                .doAnswer(invocation -> {
+                    retryEnteredSubscribe.countDown();
+                    assertTrue(allowRetryToFinish.await(5, TimeUnit.SECONDS));
+                    return null;
+                })
+                .when(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
+
+        service.connectComplete(true, "ssl://broker:8883");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> retry = executor.submit(scheduler::runPending);
+            assertTrue(retryEnteredSubscribe.await(5, TimeUnit.SECONDS));
+
+            CountDownLatch reconnectStarted = new CountDownLatch(1);
+            Future<?> reconnect = executor.submit(
+                    () -> {
+                        reconnectStarted.countDown();
+                        service.connectComplete(true, "ssl://broker:8883");
+                    }
+            );
+            assertTrue(reconnectStarted.await(5, TimeUnit.SECONDS));
+            assertThrows(
+                    TimeoutException.class,
+                    () -> reconnect.get(100, TimeUnit.MILLISECONDS)
+            );
+
+            allowRetryToFinish.countDown();
+            retry.get(5, TimeUnit.SECONDS);
+            reconnect.get(5, TimeUnit.SECONDS);
+        } finally {
+            allowRetryToFinish.countDown();
+            executor.shutdownNow();
+        }
+
+        verify(mqttClient, times(3)).subscribe(eq(STATUS_TOPIC), eq(1));
     }
 
     @Test
