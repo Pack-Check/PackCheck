@@ -61,48 +61,39 @@ jobs:
         run: ./mvnw --batch-mode --no-transfer-progress test
 
   firmware:
-    name: ESP32 firmware compile
+    name: ESP32-S3 firmware build (ESP-IDF)
     runs-on: ubuntu-latest
+    # Same ESP-IDF version the team builds with locally.
+    container: espressif/idf:v6.1.1
+    defaults:
+      run:
+        shell: bash
+        working-directory: firmware
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Set up Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
-      - name: Install ESP32 board support
+      - name: Refuse committed signing keys
         run: |
-          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-          arduino-cli core install esp32:esp32 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-      - name: Install firmware libraries
+          git config --global --add safe.directory '*'
+          if git -C "$GITHUB_WORKSPACE" ls-files | grep -Ei '(^|/)keys/|\.pem$'; then
+            echo "::error::Key material is tracked by git. Remove it from history and rotate the firmware signing key."
+            exit 1
+          fi
+      - name: Create a throwaway signing key (CI only)
+        # The real key never leaves the team. This key only lets the signed
+        # build run; its image is not published or uploaded anywhere.
         run: |
-          arduino-cli lib update-index
-          arduino-cli lib install PubSubClient ArduinoJson "WiFiManager@2.0.17" VL53L0X "Adafruit MPU6050" "Adafruit Unified Sensor" "Adafruit BusIO"
-      - name: Fix WiFiManager ESP32 format warning
+          . "$IDF_PATH/export.sh" > /dev/null
+          mkdir -p keys
+          espsecure generate-signing-key --version 2 --scheme rsa3072 keys/packcheck_signing_key.pem
+      - name: Build firmware
         run: |
-          python3 -c '
-          from pathlib import Path
-
-          library = Path.home() / "Arduino/libraries/WiFiManager/WiFiManager.cpp"
-          source = library.read_bytes()
-          old = b"free: %5d | max: %5d"
-          new = b"free: %5lu | max: %5d"
-          lines = source.splitlines(keepends=True)
-          matches = [
-              index
-              for index, line in enumerate(lines)
-              if b"_debugPort.printf(" in line
-              and old in line
-              and not line.lstrip().startswith(b"//")
-          ]
-          if len(matches) != 1:
-              raise SystemExit(f"Expected one active WiFiManager format string in {library}")
-          lines[matches[0]] = lines[matches[0]].replace(old, new, 1)
-          library.write_bytes(b"".join(lines))
-          '
-      - name: Compile ESP32-S3 sketch
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py build
+      - name: Size report
         run: |
-          mkdir -p "$RUNNER_TEMP/PackCheck"
-          cp -R firmware/. "$RUNNER_TEMP/PackCheck/"
-          arduino-cli compile --fqbn esp32:esp32:esp32s3:PartitionScheme=huge_app --warnings all "$RUNNER_TEMP/PackCheck"
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py size
 
   all-checks:
     name: All CI checks

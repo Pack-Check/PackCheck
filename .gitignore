@@ -71,9 +71,14 @@ frontend/packcheck-api-output.txt
 frontend/packcheck-frontend-inventory.txt
 
 # ------------------------------------------
-# Firmware (ESP32 / Arduino)
+# Firmware (ESP32-S3 / ESP-IDF)
 # ------------------------------------------
 firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+# Firmware signing key: NEVER commit it (whoever has it can update every cart)
+firmware/keys/
 firmware/*.bin
 firmware/*.elf
 firmware/*.hex

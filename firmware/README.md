@@ -1,5 +1,8 @@
 # PackCheck cart firmware (ESP-IDF v6.1)
 
+Architecture, features and device behaviour: [documentation/firmware.md](../documentation/firmware.md).
+MQTT contract: [documentation/mqtt-contract.md](../documentation/mqtt-contract.md).
+
 Build, flash and watch the log (in the ESP-IDF Terminal):
 
     idf.py -p COM7 flash monitor
@@ -8,15 +11,20 @@ Close the monitor with Ctrl+]. After editing sdkconfig.defaults or
 partitions.csv run `idf.py fullclean` first.
 
 Layout:
-  main/board     pin map
-  main/core      startup, app task (10 ms loop), diagnostics
-  main/drivers   hardware: buttons, buzzer, I2C, MPU6050, VL53L0X,
-                 fuel gauge, ILI9341 TFT
-  main/services  motion, battery, TOF filtering, calibration, occupancy
-  main/ui        screen pages, drawing, display power (own UI task)
-  main/app       task state machine (bellboy jobs)
-  tools/         gen_fonts.py (regenerates main/ui/fonts, rarely needed)
-connectivity/ (Wi-Fi, MQTT, OTA, BLE floor) is added in later steps.
+
+    main/board     pin map (board_pins.h is the only file with GPIO numbers)
+    main/core      startup, app task (10 ms loop), power (light sleep), diagnostics
+    main/drivers   hardware: buttons, buzzer, I2C, MPU6050, VL53L0X,
+                   fuel gauge, ILI9341 TFT
+    main/services  motion, battery, TOF filtering, calibration, occupancy,
+                   BLE scan, beacons, floor detection, floor history
+    main/app       task state machine (bellboy jobs)
+    main/net       Wi-Fi + setup portal, MQTT, OTA, USB console, net_bus
+    main/ui        screen pages, drawing, display power (own UI task)
+    tools/         gen_fonts.py (regenerates main/ui/fonts, rarely needed)
+
+The build needs the signing key at `keys/packcheck_signing_key.pem`
+(never committed, see "Firmware updates" below).
 
 ## Provisioning a cart (once, over USB)
 
@@ -134,7 +142,7 @@ Two modes, decided by the app every loop:
 
 In IDLE:
 - Wi-Fi and MQTT stay connected (Wi-Fi modem sleep); a task request wakes the cart at once.
-- MPU6050 in wake-on-motion mode (~0.1 mA); its INT pin (GPIO 21) wakes the CPU when the cart is moved.
+- MPU6050 in wake-on-motion mode (~0.1 mA); its INT pin (GPIO 13) wakes the CPU when the cart is moved.
 - Buttons wake the CPU (GPIO wake-up).
 - Distance sensors are OFF (XSHUT low). Every 30 s they are switched on for about 1 s to
   check occupancy; a change is confirmed with the normal 1.5 s rule and sent.
@@ -143,7 +151,7 @@ In IDLE:
 - USB console: the first characters wake the CPU and are lost. Press Enter once, then type.
   `power stay` keeps the CPU awake for testing, `power auto` returns to normal, `show` prints the mode.
 
-Hardware: MPU6050 INT must be wired to GPIO 21. Settings are in `sdkconfig.defaults`
+Hardware: MPU6050 INT must be wired to GPIO 13 (not 21: next to the USB pins on this board). Settings are in `sdkconfig.defaults`
 (power management block): after pulling this version, delete `sdkconfig` once so they apply.
 
 ## External components
