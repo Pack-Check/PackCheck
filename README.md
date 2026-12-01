@@ -37,13 +37,15 @@ Topics (`<id>` = cart ID):
 |---|---|---|
 | `packcheck/v1/cart/<id>/task`   | backend -> cart | `{"requestedFloor":4,"requestedRoom":"412","taskType":"Check-out","taskId":"T-1042"}` or `{"action":"cancel","taskId":"T-1042"}` |
 | `packcheck/v1/cart/<id>/mode`   | backend -> cart (publish RETAINED) | `{"mode":"MAINTENANCE"}` / `{"mode":"ACTIVE"}` |
-| `packcheck/v1/cart/<id>/status` | cart -> backend | `{"taskStatus":"IN_PROGRESS","taskId":"T-1042","occupancy":"OCCUPIED","floor":-1,"battery":-1,"fault":"NONE"}` |
+| `packcheck/v1/cart/<id>/status` | cart -> backend | `{"taskStatus":"IN_PROGRESS","taskId":"T-1042","occupancy":"OCCUPIED","motion":"MOVING","floor":3,"battery":-1,"fault":"NONE"}` |
 | `packcheck/v1/cart/<id>/online` | cart/broker -> backend | `{"online":true}` on connect, `{"online":false}` from the broker (Last Will) ~45 s after the cart vanishes. Retained. |
 
 Status is sent only when something changes. Extra fields: `refused`
 (BUSY / NOT_READY / MAINTENANCE, once, after a refused request) and
 `fw` + `rssi` (first status after each connect). When `fault` is not
 NONE, ignore `occupancy`. `floor` / `battery` = -1 means unknown.
+`motion` (MOVING / STATIONARY) is the state at send time; a motion change alone
+does not send a message.
 
 Hello (first status after each connect) adds `fw`, `rssi`, `up` (seconds
 since boot; `up` smaller than a task's age = the cart rebooted and lost it).
@@ -54,6 +56,27 @@ published with Retain: the cart ignores retained task messages.
 Occupancy timing: during a task every change is sent at once; while
 idle it is checked every 30 s and sent only if it changed. The first
 status after a connect waits 1.5 s so a retained mode is applied first.
+
+## Floor detection (BLE beacons)
+
+One beacon per floor in the lift lobby (more on big floors). Two kinds:
+
+| Beacon | How the cart gets the floor | Setup |
+|---|---|---|
+| iBeacon, UUID `EC67503A-6AF9-46E5-9375-3F487B740A7F` | floor = Major | Program UUID / Major = floor / Minor = beacon no. |
+| Fixed beacon without iBeacon (IndieSemic ISC-Beacon-V01) | MAC address -> floor list | `beacon add <MAC> <floor>` over USB |
+
+The floor changes only when another floor's beacon is close (smoothed signal
+>= threshold, default -65 dBm, 3+ packets in 6 s), stronger than the current
+floor's beacon by 6 dB, and the cart moved in the last 2 minutes. Otherwise it
+stays (signals through a slab never reach the threshold). The last floor is
+kept in flash across reboots.
+
+BLE listens only while the floor can change (cart moved in the last 2 min, or
+floor unknown); a parked cart has its BLE scan off.
+
+Console: `beacon scan`, `beacon list`, `beacon add/del`, `floor watch`,
+`floor survey`, `floor history [clear]`, `floor threshold [dBm]`.
 
 ## External components
 

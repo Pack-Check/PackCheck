@@ -20,6 +20,7 @@ struct Status {
     char task_status[24];   // v1 names: IDLE, WAITING_FOR_ACCEPT, ...
     char task_id[24];       // "" when idle
     bool occupied;
+    bool moving;            // motion at send time; a change alone sends nothing
     int  floor;             // -1 = unknown (BLE step fills this)
     int  battery;           // percent in 5% steps, -1 = unknown
     char fault[16];         // NONE, CALIBRATION, SENSOR, MAINTENANCE

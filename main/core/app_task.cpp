@@ -11,6 +11,8 @@
 #include "services/tof.h"
 #include "services/calibration.h"
 #include "services/occupancy.h"
+#include "services/floor_detect.h"
+#include "services/floor_history.h"
 #include "ui/ui.h"
 #include "app/task.h"
 #include "net/wifi.h"
@@ -178,7 +180,8 @@ net_bus::Status build_status()
     snprintf(s.task_status, sizeof s.task_status, "%s", task::name(task::state()));
     if (task::active()) snprintf(s.task_id, sizeof s.task_id, "%s", task::info().id);
     s.occupied = reported_occupancy();
-    s.floor = -1;                                    // BLE step
+    s.moving = motion::state() == motion::State::Moving;
+    s.floor = floor_detect::current();               // BLE beacons, -1 = unknown
     s.battery = -1;
     if (battery::volts() > 0) s.battery = ((battery::percent() + 2) / 5) * 5;
     snprintf(s.fault, sizeof s.fault, "%s", fault_name());
@@ -188,7 +191,11 @@ net_bus::Status build_status()
 void report_status()
 {
     net_bus::Status s = build_status();
-    if (memcmp(&s, &s_sent, sizeof s) == 0) return;
+    // Motion rides along in every message but never causes one by itself
+    // (frontend shows it; a start/stop alone is not worth a message).
+    net_bus::Status cmp = s;
+    cmp.moving = s_sent.moving;
+    if (memcmp(&cmp, &s_sent, sizeof s) == 0) return;
     net_bus::post_status(s);
     s_sent = s;
 }
@@ -636,6 +643,11 @@ void app_loop(void*)
             s_cal_last_print = clock_ms::now();
             print_cal_readout();
         }
+        // Floor from BLE beacons (needs to know whether the cart moves)
+        floor_detect::update(motion::state() == motion::State::Moving);
+        ui::set_floor(floor_detect::current());
+        floor_history::update();                 // saves the diary to flash when due
+
         switch (motion::update()) {
             case motion::Change::StartedMoving:
                 s_move_start_ms = clock_ms::now();

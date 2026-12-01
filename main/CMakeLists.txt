@@ -23,6 +23,7 @@ idf_component_register(
                  lwip
                  esp_driver_uart
                  esp-tls
+                 bt
                  mbedtls
                  heap
                  log

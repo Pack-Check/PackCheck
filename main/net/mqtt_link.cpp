@@ -179,6 +179,7 @@ void publish(const net_bus::Status& s, bool hello, int ago = -1)
     cJSON_AddStringToObject(o, "taskStatus", s.task_status);
     if (s.task_id[0]) cJSON_AddStringToObject(o, "taskId", s.task_id);
     cJSON_AddStringToObject(o, "occupancy", s.occupied ? "OCCUPIED" : "EMPTY");
+    cJSON_AddStringToObject(o, "motion", s.moving ? "MOVING" : "STATIONARY");
     cJSON_AddNumberToObject(o, "floor", s.floor);
     cJSON_AddNumberToObject(o, "battery", s.battery);
     cJSON_AddStringToObject(o, "fault", s.fault);
