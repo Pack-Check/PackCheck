@@ -54,6 +54,7 @@ std::atomic<bool>     s_running{false};
 std::atomic<bool>     s_synced{false};      // BLE stack ready
 std::atomic<bool>     s_wanted{true};
 std::atomic<bool>     s_forced{false};
+std::atomic<bool>     s_inhibit{false};
 SemaphoreHandle_t     s_ctl = nullptr;      // serialises start/stop
 std::atomic<uint32_t> s_packets{0};
 
@@ -174,7 +175,7 @@ void apply()
 {
     if (!s_synced || !s_ctl) return;
     xSemaphoreTake(s_ctl, portMAX_DELAY);
-    bool want = s_wanted || s_forced;
+    bool want = (s_wanted || s_forced) && !s_inhibit;
     if (want && !s_running) start_scan();
     else if (!want && s_running) {
         ble_gap_disc_cancel();
@@ -230,6 +231,12 @@ void set_wanted(bool on)
 void force(bool on)
 {
     s_forced = on;
+    apply();
+}
+
+void inhibit(bool on)
+{
+    s_inhibit = on;
     apply();
 }
 uint32_t packets() { return s_packets; }

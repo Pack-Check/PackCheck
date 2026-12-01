@@ -53,4 +53,14 @@ bool next_command(Command& out);          // false if none
 bool next_status(Status& out);
 bool post_command(const Command& c);
 
+// ---------------------------------------------------------
+// SECTION: Shared flags (atomic, read from either side)
+// ---------------------------------------------------------
+void set_app_idle(bool idle);   // app: no task, parked, not calibrating
+bool app_idle();
+void set_ota_busy(bool busy);   // net: firmware download/install running
+bool ota_busy();
+void set_ota_progress(int pct); // 0..100
+int  ota_progress();
+
 } // namespace net_bus

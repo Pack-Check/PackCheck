@@ -64,3 +64,13 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # Legacy advertising (iBeacon and the IndieSemic tags use it)
 CONFIG_BT_NIMBLE_EXT_ADV=n
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# ---- OTA: only images signed with the team key are accepted (Step 11) ----
+# Software check (no eFuses burnt): an OTA image without a valid signature
+# from keys/packcheck_signing_key.pem is refused. Hardware Secure Boot and
+# flash encryption come with the production PCB.
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="keys/packcheck_signing_key.pem"

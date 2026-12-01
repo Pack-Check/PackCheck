@@ -11,6 +11,7 @@
  *             Request    stays on until ACCEPT
  *             Task       off 60 s after ACCEPT (ACCEPT wakes it again)
  *             Completed  stays on (task logic: ACCEPT or 5 s -> Home)
+ *             Updating   off; woken by button/movement for 15 s
  *             Calibration / NeedsCalibration / SensorFault: stay on
  *             (also in the middle of a task: faults always show)
  * Origin  : v1 DisplayManager / DisplayPowerManager / TFTDisplay.
@@ -44,6 +45,10 @@ void set_wifi(WifiView w);
 void set_mqtt(MqttView m);
 void set_maintenance(bool on);
 void show_wifi_setup(const char* hotspot, const char* password);
+// Firmware update: page set WITHOUT switching the screen on;
+// wake() (button or movement) shows it for 15 s.
+void show_updating();
+void set_update_progress(int pct);
 void set_calibration_result(bool ok, const char* message);
 // Task page hint: 0 "Collect the bags", 1 "Deliver the bags"
 void set_task_stage(uint8_t stage);

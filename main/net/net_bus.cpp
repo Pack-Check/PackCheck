@@ -4,6 +4,8 @@
  * ========================================================= */
 #include "net/net_bus.h"
 
+#include <atomic>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "esp_log.h"
@@ -51,5 +53,18 @@ bool post_command(const Command& c)
     ESP_LOGW(TAG, "Command queue full: message dropped");
     return false;
 }
+
+namespace {
+std::atomic<bool> s_app_idle{false};
+std::atomic<bool> s_ota_busy{false};
+std::atomic<int>  s_ota_pct{0};
+}
+
+void set_app_idle(bool v)   { s_app_idle = v; }
+bool app_idle()             { return s_app_idle; }
+void set_ota_busy(bool v)   { s_ota_busy = v; }
+bool ota_busy()             { return s_ota_busy; }
+void set_ota_progress(int v){ s_ota_pct = v; }
+int  ota_progress()         { return s_ota_pct; }
 
 } // namespace net_bus

@@ -30,6 +30,7 @@ namespace {
 // ---------------------------------------------------------
 constexpr uint32_t HOME_OFF_MS      = 30000;
 constexpr uint32_t TASK_OFF_MS      = 60000;   // after ACCEPT / ACCEPT wake
+constexpr uint32_t UPDATE_OFF_MS    = 15000;   // updating page: on 15 s when woken
 constexpr uint32_t BOOT_MIN_MS      = 2000;    // logo visible at least this long
 constexpr uint32_t LIVE_REFRESH_MS  = 250;     // live values (calibration page)
 constexpr uint32_t STATUS_REFRESH_MS= 1000;    // battery / cart status
@@ -75,7 +76,7 @@ void power(bool on)
     ESP_LOGI(TAG, "Screen %s (page %s)", on ? "ON" : "OFF", ui::name(s_m.page));
 }
 
-void enter(ui::Page p)
+void enter(ui::Page p, bool power_on = true)
 {
     // During boot the logo stays up for BOOT_MIN_MS; remember the page.
     if (s_m.page == ui::Page::Boot && !clock_ms::elapsed(s_page_since, BOOT_MIN_MS)) {
@@ -86,7 +87,7 @@ void enter(ui::Page p)
     if (p != s_m.page) ESP_LOGI(TAG, "Page %s -> %s", ui::name(s_m.page), ui::name(p));
     s_m.page = p;
     s_page_since = s_activity = clock_ms::now();
-    power(true);
+    if (power_on) power(true);
     s_last_live = 0;              // refresh data right away
 }
 
@@ -276,6 +277,9 @@ void update()
         case Page::Task:
             if (s_on && clock_ms::elapsed(s_activity, TASK_OFF_MS)) power(false);
             break;
+        case Page::Updating:
+            if (s_on && clock_ms::elapsed(s_activity, UPDATE_OFF_MS)) power(false);
+            break;
         default:
             break;      // other pages stay on
     }
@@ -359,6 +363,13 @@ void show_wifi_setup(const char* hotspot, const char* password)
     enter(Page::WifiSetup);
 }
 
+void show_updating()
+{
+    if (s_m.page != Page::Updating) enter(Page::Updating, false);
+}
+
+void set_update_progress(int pct) { s_m.update_pct = pct; }
+
 void set_calibration_result(bool ok, const char* message)
 {
     s_m.cal_result = ok ? CalResult::Ok : CalResult::Failed;
@@ -378,6 +389,7 @@ const char* name(Page p)
         case Page::NeedsCalibration: return "NEEDS_CALIBRATION";
         case Page::SensorFault:      return "SENSOR_FAULT";
         case Page::WifiSetup:        return "WIFI_SETUP";
+        case Page::Updating:         return "UPDATING";
     }
     return "?";
 }

@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 10 - + BLE floor detection (beacons, sticky floor rule)
+ * Step    : 11 - + OTA firmware updates (signed, team-only, rollback)
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.
@@ -10,7 +10,6 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
-#include "esp_ota_ops.h"
 
 #include "board/board_pins.h"
 #include "core/system_info.h"
@@ -19,6 +18,7 @@
 #include "net/net_task.h"
 #include "net/net_bus.h"
 #include "net/cart_config.h"
+#include "net/ota.h"
 #include "services/beacons.h"
 #include "services/ble_scan.h"
 #include "services/floor_detect.h"
@@ -44,21 +44,6 @@ static void init_storage()
 }
 
 // ---------------------------------------------------------
-// SECTION: OTA confirmation
-// Handles: telling the bootloader this firmware booted fine,
-//          so it will not roll back to the previous version.
-// Notes  : Later this moves AFTER Wi-Fi/MQTT connect, so a
-//          firmware that cannot reach the server rolls back.
-// ---------------------------------------------------------
-static void confirm_firmware_ok()
-{
-    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Could not confirm firmware: %s", esp_err_to_name(err));
-    }
-}
-
-// ---------------------------------------------------------
 // SECTION: Entry point
 // ---------------------------------------------------------
 extern "C" void app_main(void)
@@ -71,6 +56,7 @@ extern "C" void app_main(void)
     beacons::init();                // beacon list (MAC -> floor) from NVS
     floor_history::init();          // floor diary (flash) + boot counter
     floor_detect::init();           // last floor + threshold from NVS
+    ota::init();                    // update result + trial-firmware check (confirmed on MQTT connect)
 
     if (!heartbeat::start()) {
         ESP_LOGE(TAG, "Startup failed: heartbeat");
@@ -88,8 +74,6 @@ extern "C" void app_main(void)
         ESP_LOGE(TAG, "Startup failed: net task");
     }
 
-
-    confirm_firmware_ok();
 
     ESP_LOGI(TAG, "Startup complete");
     // app_main may return; the tasks it started keep running.

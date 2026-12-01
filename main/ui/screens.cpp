@@ -305,6 +305,18 @@ void sensor_fault(const Model& m)
     text_center(CX, 270, FONT_16, MUTED, "Contact maintenance");
 }
 
+// Firmware update: deliberately plain (user requirement: simple text)
+void updating(const Model& m)
+{
+    status_bar(m);
+    text_center(CX, 110, FONT_30, TEXT, "Updating");
+    char pct[8];
+    snprintf(pct, sizeof pct, "%d%%", m.update_pct);
+    text_center(CX, 160, FONT_30, GOLD, pct);
+    text_center(CX, 220, FONT_22, MUTED, "Please wait");
+    text_center(CX, 250, FONT_16, MUTED, "Do not switch off");
+}
+
 void wifi_setup(const Model& m)
 {
     text_center(CX, 12, FONT_22, GOLD, "WI-FI SETUP");
@@ -342,6 +354,7 @@ void draw(const Model& m)
         case ui::Page::NeedsCalibration: needs_calibration(m); break;
         case ui::Page::SensorFault:      sensor_fault(m);      break;
         case ui::Page::WifiSetup:        wifi_setup(m);        break;
+        case ui::Page::Updating:         updating(m);          break;
     }
 }
 

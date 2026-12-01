@@ -21,6 +21,7 @@ enum class Page : uint8_t {
     NeedsCalibration,  // not calibrated / sensor position changed
     SensorFault,       // distance sensors not working
     WifiSetup,         // setup hotspot running: how to connect a phone
+    Updating,          // firmware update running (screen only when woken)
 };
 
 enum class WifiView : uint8_t { NotSetUp, Connecting, Connected, WrongPassword };
@@ -69,6 +70,9 @@ struct Model {
     // Wi-Fi setup page
     char setup_ap[24];       // hotspot name
     char setup_pass[16];     // hotspot password
+
+    // Updating page
+    int  update_pct;         // 0..100
 
     // Boot page
     char version[40];        // "v" + app version (up to 31 chars)

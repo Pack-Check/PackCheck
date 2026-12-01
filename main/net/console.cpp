@@ -6,6 +6,7 @@
 #include "net/cart_config.h"
 #include "net/mqtt_link.h"
 #include "net/wifi.h"
+#include "net/ota.h"
 #include "drivers/buzzer.h"
 #include "services/beacons.h"
 #include "services/ble_scan.h"
@@ -117,6 +118,7 @@ void cmd_help()
            "  floor watch              live signal per floor (any key stops)\n"
            "  floor survey             repeat: 5 s to move the tag, 10 s measure, summary\n"
            "  floor history [clear]    what floor detection did (kept across reboots)\n"
+           "  ota <version> <url>      firmware update (team only; signed release link)\n"
            "  floor threshold [dBm]    show / set the 'close' level (default -65)\n\n");
 }
 
@@ -135,6 +137,8 @@ void cmd_show()
     int f = floor_detect::current();
     if (f >= 0) printf("  Floor    : %d", f); else printf("  Floor    : unknown");
     printf(" (threshold %d dBm)\n", floor_detect::threshold());
+    if (ota::state() != ota::State::Idle)
+        printf("  Update   : %s %s\n", ota::name(ota::state()), ota::target());
     printf("  BLE      : %s, %lu packets heard\n\n",
            ble_scan::running() ? "scanning" : "paused (cart parked: floor cannot change)",
            (unsigned long)ble_scan::packets());
@@ -397,7 +401,7 @@ void cmd_clear()
 
 void console_task(void*)
 {
-    char line[64];
+    char line[300];                     // long enough for an OTA release link
     for (;;) {
         if (read_line(line, sizeof line, false, 0) <= 0) { mute(false); continue; }
         // Ignore spaces before/after the command ("show " = "show")
@@ -406,7 +410,7 @@ void console_task(void*)
         for (size_t n = strlen(cmd); n && cmd[n - 1] == ' '; n--) cmd[n - 1] = 0;
         if (!*cmd) { mute(false); continue; }
         // Split into words: "beacon add 62:.. 3" -> w[0..3]
-        char copy[64];
+        char copy[300];
         snprintf(copy, sizeof copy, "%s", cmd);
         const char* w[4] = {};
         int nw = 0;
@@ -424,6 +428,12 @@ void console_task(void*)
         else if (is(0, "floor") && is(1, "watch"))  { mute(true); ble_scan::force(true); cmd_floor_watch(); ble_scan::force(false); }
         else if (is(0, "floor") && is(1, "survey")) { mute(true); ble_scan::force(true); cmd_floor_survey(); ble_scan::force(false); }
         else if (is(0, "floor") && is(1, "history")) cmd_floor_history(is(2, "clear"));
+        else if (is(0, "ota") && nw == 1) printf("Usage: ota <version> <url>\n");
+        else if (is(0, "ota") && nw == 3) {
+            char why[80];
+            bool ok = ota::request(w[1], w[2], why, sizeof why);
+            printf(ok ? "Update %s: %s\n" : "Update %s refused: %s\n", w[1], why);
+        }
         else if (is(0, "floor") && is(1, "threshold")) cmd_floor_threshold(w[2]);
         else printf("Unknown command \"%s\" (type help)\n", cmd);
         mute(false);                                         // logs resume

@@ -5,6 +5,7 @@
 #include "net/net_task.h"
 #include "net/wifi.h"
 #include "net/mqtt_link.h"
+#include "net/ota.h"
 #include "net/console.h"
 
 #include "freertos/FreeRTOS.h"
@@ -30,6 +31,7 @@ void net_loop(void*)
     for (;;) {
         wifi::update();
         mqtt_link::update();
+        ota::update();
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
     }
 }

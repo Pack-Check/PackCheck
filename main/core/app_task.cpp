@@ -121,7 +121,9 @@ void show_rest_page()
     bool fault = s_sensor_fault || !calibration::is_valid();
     if (fault && task::state() == task::State::WaitingForAccept) buzzer::stop();
 
-    if (wifi::status() == wifi::Status::Setup)
+    if (net_bus::ota_busy())
+        ui::show_updating();                       // screen stays off unless woken
+    else if (wifi::status() == wifi::Status::Setup)
         ui::show_wifi_setup(wifi::setup_ap_name(), wifi::setup_ap_password());
     else if (s_sensor_fault)           ui::show_sensor_fault("Distance sensors not responding");
     else if (!calibration::is_valid()) ui::show_needs_calibration(s_position_changed);
@@ -217,6 +219,11 @@ void request_received(const task::Info& info)
     // The same task delivered twice (MQTT "at least once"): ignore quietly
     if (task::active() && info.id[0] && strcmp(info.id, task::info().id) == 0) {
         ESP_LOGI(TAG, "Task %s already known: duplicate ignored", info.id);
+        return;
+    }
+    if (net_bus::ota_busy()) {
+        ESP_LOGW(TAG, "Request refused: firmware update running");
+        report_refusal("UPDATING");
         return;
     }
     if (s_maintenance && !task::active()) {
@@ -428,6 +435,12 @@ void handle_button(const buttons::Event& ev)
     }
     if (ev.type == buttons::Type::Pressed) return;   // act on Click / LongPress only
     ESP_LOGI(TAG, "%s %s", buttons::name(ev.id), buttons::name(ev.type));
+
+    // During a firmware update only DISPLAY_WAKE does something (shows progress)
+    if (net_bus::ota_busy()) {
+        if (ev.id == buttons::Id::DisplayWake && ev.type == buttons::Type::Click) ui::wake();
+        return;
+    }
 
     using buttons::Id;
     using buttons::Type;
@@ -648,10 +661,27 @@ void app_loop(void*)
         ui::set_floor(floor_detect::current());
         floor_history::update();                 // saves the diary to flash when due
 
+        // Firmware update: tell the network side when it may start, follow it on screen
+        net_bus::set_app_idle(task::state() == task::State::Idle && !s_cal_mode &&
+                              motion::state() != motion::State::Moving &&
+                              wifi::status() != wifi::Status::Setup);
+        {
+            static bool shown = false;
+            bool busy = net_bus::ota_busy();
+            if (busy) ui::set_update_progress(net_bus::ota_progress());
+            if (busy != shown) {
+                shown = busy;
+                if (busy) ESP_LOGI(TAG, "Firmware update running: tasks refused, screen on demand");
+                else      ESP_LOGI(TAG, "Firmware update ended");
+                show_rest_page();
+            }
+        }
+
         switch (motion::update()) {
             case motion::Change::StartedMoving:
                 s_move_start_ms = clock_ms::now();
                 ESP_LOGI(TAG, ">>> CART MOVING");
+                if (net_bus::ota_busy()) ui::wake();     // show "Updating" for 15 s; update continues
                 break;
             case motion::Change::Stopped:
                 ESP_LOGI(TAG, ">>> CART STATIONARY (moved for %lu ms incl. 3 s stop delay)",

@@ -78,6 +78,39 @@ floor unknown); a parked cart has its BLE scan off.
 Console: `beacon scan`, `beacon list`, `beacon add/del`, `floor watch`,
 `floor survey`, `floor history [clear]`, `floor threshold [dBm]`.
 
+## Firmware updates (OTA)
+
+Team only. Two locks: the broker ACL (only the team/backend account may
+publish to `.../ota`) and signed images (the cart refuses any image not
+signed with `keys/packcheck_signing_key.pem`).
+
+| Topic | Direction | Retain | Payload |
+|---|---|---|---|
+| `packcheck/v1/cart/<id>/ota` | team -> cart | allowed | `{"version":"0.13.1","url":"https://github.com/<user>/<repo>/releases/download/v0.13.1/packcheck.bin"}` |
+| `packcheck/v1/cart/<id>/ota/state` | cart -> team | yes | `{"state":"DOWNLOADING","version":"0.13.1","fw":"0.13.0","progress":50}` |
+
+States: WAITING (until idle and parked), DOWNLOADING (0/25/50/75 %),
+REBOOTING, FAILED (+reason), ALREADY, then UPDATED or ROLLED_BACK after the
+restart. During an update new tasks are refused with `"refused":"UPDATING"`.
+New firmware must reach MQTT within 10 minutes or the cart rolls back.
+
+The allowed link prefix is in `main/net/ota_config.h`.
+
+### One-time setup
+1. `mkdir keys` and
+   `espsecure generate-signing-key --version 2 --scheme rsa3072 keys/packcheck_signing_key.pem`
+2. Back the key up somewhere safe and private. Never commit it (git ignores
+   `keys/` and `*.pem`). Lost key = carts can no longer be updated over the
+   air; leaked key = anyone can update them.
+3. Flash the first signed firmware over USB.
+
+### Releasing a version
+1. Bump `PROJECT_VER` in `CMakeLists.txt`, build (`idf.py build`).
+2. Upload `build/packcheck.bin` (the signed one) to a GitHub release tagged
+   `v<version>` in the public firmware repository.
+3. Publish to `packcheck/v1/cart/<id>/ota` (or type `ota <version> <url>`
+   over USB) and watch `.../ota/state`.
+
 ## External components
 
 `main/idf_component.yml` pulls the MQTT client and cJSON from the

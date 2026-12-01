@@ -24,6 +24,8 @@ idf_component_register(
                  esp_driver_uart
                  esp-tls
                  bt
+                 app_update
+                 esp_https_ota
                  mbedtls
                  heap
                  log

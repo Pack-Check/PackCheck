@@ -44,6 +44,7 @@ bool start();              // after NVS + beacons::init()
 bool running();            // scanning right now
 void set_wanted(bool on);  // floor_detect: should we listen?
 void force(bool on);       // console tools: listen regardless
+void inhibit(bool on);     // OTA: radio for Wi-Fi only (beats wanted/forced)
 uint32_t packets();        // advertisements received since boot
 
 // Devices heard in the last 'max_age_ms', strongest first.

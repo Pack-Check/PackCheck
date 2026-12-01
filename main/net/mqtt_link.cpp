@@ -6,6 +6,7 @@
 #include "net/cart_config.h"
 #include "net/net_bus.h"
 #include "net/wifi.h"
+#include "net/ota.h"
 #include "core/clock.h"
 
 #include <atomic>
@@ -41,6 +42,7 @@ bool     s_started = false;
 uint32_t s_gen = UINT32_MAX;             // cart_config generation in use
 cart_config::Config s_cfg = {};
 char s_topic_status[96], s_topic_task[96], s_topic_mode[96], s_topic_online[96];
+char s_topic_ota[96], s_topic_ota_state[96];
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_just_connected{false};
@@ -118,6 +120,14 @@ void handle_message(esp_mqtt_event_handle_t e)
                 ESP_LOGW(TAG, "Task message missing requestedFloor/requestedRoom/taskType");
             }
         }
+    } else if (topic_is(e, s_topic_ota)) {
+        // Firmware update (team only: broker ACL + signed images).
+        // Retained is fine: an already-installed version is ignored.
+        const char* ver = str_item(root, "version");
+        const char* url = str_item(root, "url");
+        ESP_LOGI(TAG, "RX ota: version %s%s", ver ? ver : "?", e->retain ? " (retained)" : "");
+        char why[80];
+        ota::request(ver, url, why, sizeof why);
     } else if (topic_is(e, s_topic_mode)) {
         const char* mode = str_item(root, "mode");
         if (mode && (strcmp(mode, "MAINTENANCE") == 0 || strcmp(mode, "ACTIVE") == 0)) {
@@ -141,6 +151,7 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
             ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_cfg.cart_id);
             esp_mqtt_client_subscribe(s_client, s_topic_task, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_mode, QOS);
+            esp_mqtt_client_subscribe(s_client, s_topic_ota, QOS);
             esp_mqtt_client_enqueue(s_client, s_topic_online, ONLINE_MSG, 0, QOS, 1, true);
             s_connected = true;
             s_just_connected = true;
@@ -219,6 +230,8 @@ void create_client()
     snprintf(s_topic_task,   sizeof s_topic_task,   "packcheck/v1/cart/%s/task",   s_cfg.cart_id);
     snprintf(s_topic_mode,   sizeof s_topic_mode,   "packcheck/v1/cart/%s/mode",   s_cfg.cart_id);
     snprintf(s_topic_online, sizeof s_topic_online, "packcheck/v1/cart/%s/online", s_cfg.cart_id);
+    snprintf(s_topic_ota, sizeof s_topic_ota, "packcheck/v1/cart/%s/ota", s_cfg.cart_id);
+    snprintf(s_topic_ota_state, sizeof s_topic_ota_state, "packcheck/v1/cart/%s/ota/state", s_cfg.cart_id);
 
     esp_mqtt_client_config_t m = {};
     m.broker.address.hostname  = s_cfg.host;
@@ -337,6 +350,15 @@ void update()
         s_latest.refused[0] = 0;             // one-shot: never repeated on reconnect
         s_have_latest = true;
     }
+    if (s_connected) {
+        ota::on_mqtt_connected();                      // confirms a fresh update (no rollback)
+        char rep[200];
+        if (ota::take_report(rep, sizeof rep)) {
+            ESP_LOGI(TAG, "TX ota/state %s", rep);
+            esp_mqtt_client_enqueue(s_client, s_topic_ota_state, rep, 0, QOS, 1, true);
+        }
+    }
+
     if (s_hello_pending && clock_ms::elapsed(s_connected_at, HELLO_WAIT_MS)) {
         s_hello_pending = false;
         queue_flush();                                 // what happened while offline, in order
