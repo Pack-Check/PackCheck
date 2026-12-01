@@ -7,6 +7,7 @@
  * ========================================================= */
 #include "core/heartbeat.h"
 #include "core/system_info.h"
+#include "core/power.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -18,6 +19,7 @@ static const char* TAG = "heartbeat";
 namespace {
 
 constexpr uint32_t PERIOD_MS   = 10000;   // every 10 s (was 1 s in Step 1)
+constexpr uint32_t IDLE_PERIOD_MS = 60000; // cart IDLE (CPU sleeping): every 60 s
 constexpr uint32_t STACK_BYTES = 3072;
 constexpr UBaseType_t PRIORITY = 1;     // lowest useful priority
 
@@ -40,7 +42,7 @@ void heartbeat_task(void*)
                  (unsigned)(system_info::free_psram() / 1024));
 
         // Fixed-rate sleep: CPU is free (and can idle) between beats.
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(PERIOD_MS));
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(power::sleep_allowed() ? IDLE_PERIOD_MS : PERIOD_MS));
     }
 }
 

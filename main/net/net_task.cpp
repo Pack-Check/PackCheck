@@ -7,6 +7,7 @@
 #include "net/mqtt_link.h"
 #include "net/ota.h"
 #include "net/console.h"
+#include "net/net_bus.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -17,6 +18,7 @@ static const char* TAG = "net";
 namespace {
 
 constexpr uint32_t    TICK_MS     = 50;
+constexpr uint32_t    IDLE_TICK_MS = 250;   // cart IDLE: CPU may sleep longer between ticks
 constexpr uint32_t    STACK_BYTES = 6144;   // setup scan list + logging
 constexpr UBaseType_t PRIORITY    = 4;      // below app task, Wi-Fi driver runs higher
 constexpr BaseType_t  CORE        = 0;
@@ -32,7 +34,7 @@ void net_loop(void*)
         wifi::update();
         mqtt_link::update();
         ota::update();
-        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+        vTaskDelay(pdMS_TO_TICKS(net_bus::app_sleeping() ? IDLE_TICK_MS : TICK_MS));
     }
 }
 

@@ -27,6 +27,14 @@ struct Debug {
 };
 
 bool init();           // starts the MPU; false if sensor missing
+
+// Power saving: while parked the MPU sleeps in wake-on-motion mode
+// (INT pin wakes the CPU). suspend() hands over, resume() takes back.
+// The learned gyro offset is kept, so resume() decides within ~0.25 s
+// instead of re-learning for 1 s (the cart is usually moving by then).
+bool suspend(int wake_threshold_mg);
+void resume();
+bool suspended();
 Change update();       // call every ~10 ms; samples at 50 Hz internally
 State state();
 Debug debug();

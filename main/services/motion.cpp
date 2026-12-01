@@ -32,6 +32,7 @@ constexpr float GYRO_BIAS_ALPHA = 0.01f;   // slow offset tracking while station
 //    steady (not changing) for 5 s, whatever the gyro shows is offset, not
 //    rotation. Snap the offset to it. This also recovers a wrong offset.
 constexpr uint32_t WARMUP_MS        = 1000;
+constexpr uint32_t RESUME_WARMUP_MS = 250;   // after wake-on-motion: offset already known
 constexpr uint32_t STEADY_RELEARN_MS = 5000;
 constexpr float    GYRO_STEADY_DPS  = 0.5f;   // max wobble to count as "steady"
 
@@ -56,6 +57,9 @@ float s_bias[3] = {};
 float s_gavg[3] = {};          // averaged raw gyro
 float s_gyro_wobble = 0;       // how much the gyro is changing
 uint32_t s_warmup_start = 0;   bool s_warming = true;
+bool     s_have_bias = false;  // gyro offset learned at least once
+bool     s_quick_warm = false; // resume: short warm-up, keep the offset
+bool     s_suspended = false;
 uint32_t s_steady_since = 0;   bool s_steady_timing = false;
 float s_acc_energy = 0, s_gyro_energy = 0;
 
@@ -98,6 +102,7 @@ bool init()
 // ---------------------------------------------------------
 Change update()
 {
+    if (s_suspended) return Change::None;     // MPU in wake-on-motion mode
     uint32_t now = clock_ms::now();
 
     // Sensor missing or failed: retry occasionally, report UNKNOWN.
@@ -153,12 +158,17 @@ Change update()
         if ((now - s_warmup_start) < 200) {
             s_gavg[0] = smp.gx; s_gavg[1] = smp.gy; s_gavg[2] = smp.gz;
         }
-        if ((now - s_warmup_start) >= WARMUP_MS) {
-            s_bias[0] = s_gavg[0]; s_bias[1] = s_gavg[1]; s_bias[2] = s_gavg[2];
+        uint32_t warm = s_quick_warm ? RESUME_WARMUP_MS : WARMUP_MS;
+        if ((now - s_warmup_start) >= warm) {
+            if (!s_quick_warm) {
+                s_bias[0] = s_gavg[0]; s_bias[1] = s_gavg[1]; s_bias[2] = s_gavg[2];
+                s_have_bias = true;
+                ESP_LOGI(TAG, "Gyro offset learned: %.2f %.2f %.2f dps",
+                         s_bias[0], s_bias[1], s_bias[2]);
+            }
             s_gyro_energy = 0;
             s_warming = false;
-            ESP_LOGI(TAG, "Gyro offset learned: %.2f %.2f %.2f dps",
-                     s_bias[0], s_bias[1], s_bias[2]);
+            s_quick_warm = false;
         }
         return Change::None;
     }
@@ -227,6 +237,32 @@ Change update()
     }
     return change;
 }
+
+// ---------------------------------------------------------
+// SECTION: Power saving hand-over
+// ---------------------------------------------------------
+bool suspend(int wake_threshold_mg)
+{
+    if (!s_sensor_ok || s_state == State::Moving) return false;
+    if (!mpu6050::motion_wake_enter(wake_threshold_mg)) return false;
+    s_suspended = true;
+    return true;
+}
+
+void resume()
+{
+    if (!s_suspended) return;
+    s_suspended = false;
+    if (!mpu6050::motion_wake_exit()) {
+        s_sensor_ok = false;               // normal retry path re-initialises it
+        s_last_retry = clock_ms::now();
+        return;
+    }
+    s_filters_ready = false;               // fresh gravity, keep the gyro offset
+    s_quick_warm = s_have_bias;
+}
+
+bool suspended() { return s_suspended; }
 
 bool tilt(float& pitch_deg, float& roll_deg)
 {

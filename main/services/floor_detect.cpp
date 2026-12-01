@@ -121,8 +121,11 @@ void update(bool moving)
     if (!clock_ms::elapsed(s_last_eval, EVAL_MS)) return;
     s_last_eval = now;
 
-    // Listen only while the floor can change
-    bool scan = s_floor < 0 || moved_recently();
+    // Listen only while the floor can change. Unknown floor: also for the
+    // first 2 min after power-on (a parked cart's floor cannot change, so
+    // scanning forever would only drain the battery; it is found on the
+    // next move).
+    bool scan = moved_recently() || (s_floor < 0 && now < MOVE_HOLD_MS);
     if (scan != s_scan_on) {
         s_scan_on = scan;
         floor_history::add(scan ? Type::ScanOn : Type::ScanOff, s_floor, s_floor);

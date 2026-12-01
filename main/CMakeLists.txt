@@ -26,6 +26,7 @@ idf_component_register(
                  bt
                  app_update
                  esp_https_ota
+                 esp_pm
                  mbedtls
                  heap
                  log

@@ -123,6 +123,29 @@ The allowed link prefix is in `main/net/ota_config.h`.
 3. Publish to `packcheck/v1/cart/<id>/ota` (or type `ota <version> <url>`
    over USB) and watch `.../ota/state`.
 
+## Power saving
+
+Two modes, decided by the app every loop:
+
+| Mode | When | What runs |
+|---|---|---|
+| ACTIVE | task, moving, screen on, buzzer, button held, calibration, firmware update, Wi-Fi setup, BLE floor scan (2 min after moving) | everything, 10 ms loop |
+| IDLE | none of the above for 5 s | CPU in automatic light sleep between events; loop once per second |
+
+In IDLE:
+- Wi-Fi and MQTT stay connected (Wi-Fi modem sleep); a task request wakes the cart at once.
+- MPU6050 in wake-on-motion mode (~0.1 mA); its INT pin (GPIO 21) wakes the CPU when the cart is moved.
+- Buttons wake the CPU (GPIO wake-up).
+- Distance sensors are OFF (XSHUT low). Every 30 s they are switched on for about 1 s to
+  check occupancy; a change is confirmed with the normal 1.5 s rule and sent.
+- During a task the distance sensors stay on (live occupancy).
+- Heartbeat log every 60 s instead of 10 s.
+- USB console: the first characters wake the CPU and are lost. Press Enter once, then type.
+  `power stay` keeps the CPU awake for testing, `power auto` returns to normal, `show` prints the mode.
+
+Hardware: MPU6050 INT must be wired to GPIO 21. Settings are in `sdkconfig.defaults`
+(power management block): after pulling this version, delete `sdkconfig` once so they apply.
+
 ## External components
 
 `main/idf_component.yml` pulls the MQTT client and cJSON from the

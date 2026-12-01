@@ -7,6 +7,8 @@
 #include "net/mqtt_link.h"
 #include "net/wifi.h"
 #include "net/ota.h"
+#include "core/app_task.h"
+#include "core/power.h"
 #include "drivers/buzzer.h"
 #include "services/beacons.h"
 #include "services/ble_scan.h"
@@ -119,7 +121,9 @@ void cmd_help()
            "  floor survey             repeat: 5 s to move the tag, 10 s measure, summary\n"
            "  floor history [clear]    what floor detection did (kept across reboots)\n"
            "  ota <version> <url>      firmware update (team only; signed release link)\n"
-           "  floor threshold [dBm]    show / set the 'close' level (default -65)\n\n");
+           "  floor threshold [dBm]    show / set the 'close' level (default -65)\n"
+           "  power [stay|auto]        power mode; 'stay' keeps the CPU awake (testing)\n"
+           "  (when the cart is IDLE the CPU sleeps: press Enter once, then type)\n\n");
 }
 
 void cmd_show()
@@ -145,6 +149,8 @@ void cmd_show()
         else
             printf("  Update   : %s %s\n", ota::name(ota::state()), ota::target());
     }
+    printf("  Power    : %s%s\n", app_task::power_mode(),
+           power::supported() ? "" : " - power management off in this build");
     printf("  BLE      : %s, %lu packets heard\n\n",
            ble_scan::running() ? "scanning" : "paused (cart parked: floor cannot change)",
            (unsigned long)ble_scan::packets());
@@ -434,6 +440,9 @@ void console_task(void*)
         else if (is(0, "floor") && is(1, "watch"))  { mute(true); ble_scan::force(true); cmd_floor_watch(); ble_scan::force(false); }
         else if (is(0, "floor") && is(1, "survey")) { mute(true); ble_scan::force(true); cmd_floor_survey(); ble_scan::force(false); }
         else if (is(0, "floor") && is(1, "history")) cmd_floor_history(is(2, "clear"));
+        else if (is(0, "power") && nw == 1) printf("Power: %s\n", app_task::power_mode());
+        else if (is(0, "power") && is(1, "stay")) power::set_stay_awake(true);
+        else if (is(0, "power") && is(1, "auto")) power::set_stay_awake(false);
         else if (is(0, "ota") && nw == 1) printf("Usage: ota <version> <url>\n");
         else if (is(0, "ota") && nw == 3) {
             char why[80];

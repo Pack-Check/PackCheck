@@ -18,7 +18,9 @@
 #include "net/wifi.h"
 #include "net/net_bus.h"
 #include "net/mqtt_link.h"
+#include "services/ble_scan.h"
 #include "core/clock.h"
+#include "core/power.h"
 
 #include <cstring>
 #include "freertos/FreeRTOS.h"
@@ -144,8 +146,8 @@ void show_rest_page()
 //   short states like WAITING and COMPLETED are never missed.
 //   Occupancy:
 //     - during a task: live, every change sent at once
-//     - idle: checked every IDLE_OCC_CHECK_MS, sent only if changed
-//       (the later power step sleeps the sensors between checks)
+//     - idle: checked every IDLE_OCC_CHECK_MS, sent only if changed.
+//       The distance sensors are OFF between checks (see manage_tof)
 //   Battery in 5% steps so a slowly falling battery causes ~20
 //   messages per full discharge, not hundreds.
 // ---------------------------------------------------------
@@ -153,7 +155,7 @@ constexpr uint32_t IDLE_OCC_CHECK_MS = 30000;
 net_bus::Status s_sent = {};
 bool     s_idle_occ = false;          // occupancy last checked while idle
 uint32_t s_idle_occ_last = 0;
-bool     s_was_active = true;         // true: check at once on the next idle cycle
+bool     s_was_active = false;        // a task was running (snapshot when it ends)
 
 const char* fault_name()
 {
@@ -167,8 +169,9 @@ bool reported_occupancy()
 {
     bool live = occupancy::state() == occupancy::State::Occupied;
     if (task::active()) { s_was_active = true; return live; }
-    // Task just ended, or the idle interval passed: take a fresh reading
-    if (s_was_active || clock_ms::elapsed(s_idle_occ_last, IDLE_OCC_CHECK_MS)) {
+    // Task just ended: its live value is the fresh reading.
+    // Otherwise the value of the last idle check (manage_tof).
+    if (s_was_active) {
         s_was_active = false;
         s_idle_occ = live;
         s_idle_occ_last = clock_ms::now();
@@ -566,6 +569,7 @@ uint32_t s_both_down_since = 0;
 
 void monitor_sensors()
 {
+    if (tof::asleep()) { s_both_down_since = 0; return; }   // switched off on purpose
     bool down = !tof::get(tof::Id::Tof1).ok && !tof::get(tof::Id::Tof2).ok;
     uint32_t now = clock_ms::now();
 
@@ -589,6 +593,135 @@ void monitor_sensors()
 }
 
 // ---------------------------------------------------------
+// SECTION: Distance sensors on demand (power)
+//   ON  : during a task, calibration mode, and short idle checks.
+//   OFF : otherwise (XSHUT low, ~0 mA instead of ~40 mA).
+//   Idle check every IDLE_OCC_CHECK_MS: sensors on, wait until the
+//   occupancy decision is stable (usually < 1 s; a change needs the
+//   normal 1.5 s confirmation), store it, sensors off again.
+// ---------------------------------------------------------
+constexpr uint32_t SENSE_SETTLE_MS = 600;    // after power-on: filters fill before judging
+constexpr uint32_t SENSE_MIN_MS    = 900;
+constexpr uint32_t SENSE_MAX_MS    = 4000;   // give up (keeps the previous value)
+bool     s_sensing = true;                   // boot: sensors are on, first check runs now
+uint32_t s_sense_start = 0;
+uint32_t s_tof_on_at = 0;
+
+bool tof_settled()
+{
+    return !tof::asleep() && clock_ms::elapsed(s_tof_on_at, SENSE_SETTLE_MS);
+}
+
+void tof_on()
+{
+    if (tof::asleep()) { tof::wake(); s_tof_on_at = clock_ms::now(); }
+}
+
+void manage_tof()
+{
+    uint32_t now = clock_ms::now();
+    bool live_needed = task::active() || s_cal_mode || calibration::running();
+    if (live_needed) { tof_on(); s_sensing = false; return; }
+
+    if (s_sensing) {
+        occupancy::State st = occupancy::state();
+        bool decided = (st == occupancy::State::Empty || st == occupancy::State::Occupied) &&
+                       occupancy::debug().raw_occupied == (st == occupancy::State::Occupied);
+        uint32_t t = now - s_sense_start;
+        if (!calibration::is_valid() || (decided && t >= SENSE_MIN_MS) || t >= SENSE_MAX_MS) {
+            if (decided) s_idle_occ = (st == occupancy::State::Occupied);
+            s_idle_occ_last = now;
+            s_sensing = false;
+            tof::sleep();
+        }
+        return;
+    }
+    if (!tof::asleep()) {                    // a task just ended: its value was stored
+        tof::sleep();
+        return;
+    }
+    if (clock_ms::elapsed(s_idle_occ_last, IDLE_OCC_CHECK_MS)) {
+        tof_on();
+        s_sense_start = now;
+        s_sensing = true;
+    }
+}
+
+// ---------------------------------------------------------
+// SECTION: Power (ACTIVE / IDLE)
+//   IDLE when: no task, parked, screen off, no buzzer, no button held,
+//   no calibration, no firmware update, no Wi-Fi setup, BLE scan off,
+//   and all of that for IDLE_AFTER_MS.
+//   In IDLE: motion sensor in wake-on-motion mode, loop runs once per
+//   second (or at once on a button / motion / MQTT wake-up), CPU in
+//   light sleep in between. Wi-Fi and MQTT stay connected.
+// ---------------------------------------------------------
+constexpr uint32_t IDLE_AFTER_MS  = 5000;
+constexpr uint32_t IDLE_TICK_MS   = 1000;
+constexpr int      MOTION_WAKE_MG = 30;     // movement that wakes a parked cart (field-tune)
+bool     s_idle = false;
+uint32_t s_last_activity = 0;
+TaskHandle_t s_app_task = nullptr;
+
+bool idle_possible()
+{
+    if (!power::supported()) return false;
+    if (task::state() != task::State::Idle) return false;
+    if (s_cal_mode || calibration::running()) return false;
+    if (motion::state() == motion::State::Moving) return false;
+    if (ui::screen_on() || buzzer::is_playing()) return false;
+    if (net_bus::ota_busy() || wifi::status() == wifi::Status::Setup) return false;
+    if (ble_scan::running()) return false;
+    for (int i = 0; i < static_cast<int>(buttons::Id::Count); ++i)
+        if (buttons::is_held(static_cast<buttons::Id>(i))) return false;
+    return true;
+}
+
+void enter_idle()
+{
+    bool motion_wake = motion::suspend(MOTION_WAKE_MG);
+    if (!motion_wake && motion::state() != motion::State::Unknown) {
+        // MPU present but wake-on-motion setup failed: a moved cart would go
+        // unnoticed, so stay ACTIVE and try again later.
+        ESP_LOGW(TAG, "Motion wake setup failed: staying ACTIVE, retry in %lu s",
+                 (unsigned long)(IDLE_AFTER_MS / 1000));
+        s_last_activity = clock_ms::now();
+        return;
+    }
+    s_idle = true;
+    power::take_wake_flags();                 // forget anything older
+    power::arm_wake(true);
+    net_bus::set_app_sleeping(true);
+    ESP_LOGI(TAG, "IDLE: CPU sleeps between events (wake: buttons, %s, MQTT; occupancy check every %lu s)",
+             motion_wake ? "motion" : "NO motion wake (MPU unavailable)",
+             (unsigned long)(IDLE_OCC_CHECK_MS / 1000));
+}
+
+void exit_idle(uint32_t wake_flags)
+{
+    s_idle = false;
+    power::arm_wake(false);
+    power::allow_sleep(false);
+    net_bus::set_app_sleeping(false);
+    motion::resume();
+    const char* why = (wake_flags & power::WAKE_BUTTON) ? "button"
+                    : (wake_flags & power::WAKE_MOTION) ? "cart moved"
+                    : task::active()                    ? "request"
+                                                        : "cart needs attention";
+    ESP_LOGI(TAG, "ACTIVE (%s)", why);
+}
+
+void update_power(uint32_t wake_flags)
+{
+    uint32_t now = clock_ms::now();
+    if (wake_flags || !idle_possible()) s_last_activity = now;
+    bool want = idle_possible() && clock_ms::elapsed(s_last_activity, IDLE_AFTER_MS);
+    if (s_idle && !want)      exit_idle(wake_flags);
+    else if (!s_idle && want) enter_idle();
+    power::allow_sleep(s_idle && !s_sensing);
+}
+
+// ---------------------------------------------------------
 // SECTION: Main loop
 // ---------------------------------------------------------
 uint32_t s_move_start_ms = 0;
@@ -599,10 +732,12 @@ void app_loop(void*)
 {
     esp_task_wdt_add(nullptr);
     s_loop_start = clock_ms::now();
+    s_sense_start = s_tof_on_at = s_last_activity = s_loop_start;
     TickType_t last_wake = xTaskGetTickCount();
 
     for (;;) {
         esp_task_wdt_reset();
+        uint32_t wake_flags = power::take_wake_flags();
 
         // 1. Drivers
         buttons::update();
@@ -627,10 +762,13 @@ void app_loop(void*)
                 break;
         }
 
-        switch (occupancy::update()) {
-            case occupancy::Change::Loaded:   ESP_LOGI(TAG, ">>> BAGS LOADED");   break;
-            case occupancy::Change::Unloaded: ESP_LOGI(TAG, ">>> BAGS UNLOADED"); break;
-            default: break;
+        manage_tof();                     // sensors on only while needed
+        if (tof_settled()) {              // off: occupancy keeps its last decision
+            switch (occupancy::update()) {
+                case occupancy::Change::Loaded:   ESP_LOGI(TAG, ">>> BAGS LOADED");   break;
+                case occupancy::Change::Unloaded: ESP_LOGI(TAG, ">>> BAGS UNLOADED"); break;
+                default: break;
+            }
         }
 
         monitor_sensors();
@@ -705,7 +843,15 @@ void app_loop(void*)
         // 5. Screen (drawing itself happens in the UI task)
         ui::update();
 
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TICK_MS));
+        // 6. Power: ACTIVE every 10 ms; IDLE once per second or at once
+        //    when a button, the motion sensor or an MQTT message wakes us.
+        update_power(wake_flags);
+        if (s_idle && !s_sensing) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_TICK_MS));
+            last_wake = xTaskGetTickCount();
+        } else {
+            vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(TICK_MS));
+        }
     }
 }
 
@@ -752,13 +898,23 @@ bool start()
     }
 
     if (xTaskCreatePinnedToCore(app_loop, "app", STACK_BYTES, nullptr,
-                                PRIORITY, nullptr, CORE) != pdPASS) {
+                                PRIORITY, &s_app_task, CORE) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create app task");
         return false;
     }
+    power::set_app_task(s_app_task);     // button / motion wake-ups
+    net_bus::set_app_task(s_app_task);   // MQTT requests wake it too
     ESP_LOGI(TAG, "App task running (every %lu ms, core %d)",
              (unsigned long)TICK_MS, (int)CORE);
     return true;
+}
+
+const char* power_mode()
+{
+    if (!s_idle)   return "ACTIVE";
+    if (s_sensing) return "IDLE (occupancy check, sensors on)";
+    return power::sleep_allowed() ? "IDLE (CPU sleeping between events)"
+                                  : "IDLE (stay-awake test mode: CPU not sleeping)";
 }
 
 } // namespace app_task

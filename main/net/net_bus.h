@@ -44,6 +44,7 @@ struct Command {
 };
 
 bool init();                              // create the queues (once, at start-up)
+void set_app_task(void* task_handle);     // woken (task notification) on every command
 
 // app task side
 bool post_status(const Status& s);        // never blocks; false if full
@@ -62,5 +63,7 @@ void set_ota_busy(bool busy);   // net: firmware download/install running
 bool ota_busy();
 void set_ota_progress(int pct); // 0..100
 int  ota_progress();
+void set_app_sleeping(bool s);  // app: IDLE, CPU sleeps between events (net side slows down)
+bool app_sleeping();
 
 } // namespace net_bus

@@ -37,6 +37,12 @@ constexpr gpio_num_t TOF1_XSHUT     = GPIO_NUM_14;
 constexpr gpio_num_t TOF2_XSHUT     = GPIO_NUM_15;
 
 // ---------------------------------------------------------
+// SECTION: Motion sensor interrupt (MPU6050 INT, push-pull, HIGH = motion)
+//   Wakes the CPU from light sleep when the parked cart is moved.
+// ---------------------------------------------------------
+constexpr gpio_num_t MPU_INT        = GPIO_NUM_13;
+
+// ---------------------------------------------------------
 // SECTION: Buttons (active LOW, internal pull-up)
 // ---------------------------------------------------------
 constexpr gpio_num_t BTN_ACCEPT          = GPIO_NUM_16;

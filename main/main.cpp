@@ -1,7 +1,7 @@
 /* =========================================================
  * Module  : main (entry point)
  * Purpose : Bring the system up in a fixed, logged order.
- * Step    : 11 - + OTA firmware updates (signed, team-only, rollback)
+ * Step    : 12 - + power saving (light sleep when idle, sensors on demand)
  * Notes   : Later steps add: drivers -> services -> connectivity
  *           task -> app task. Keep this file short; it only
  *           wires modules together, it holds no logic.
@@ -15,6 +15,7 @@
 #include "core/system_info.h"
 #include "core/heartbeat.h"
 #include "core/app_task.h"
+#include "core/power.h"
 #include "net/net_task.h"
 #include "net/net_bus.h"
 #include "net/cart_config.h"
@@ -57,6 +58,8 @@ extern "C" void app_main(void)
     floor_history::init();          // floor diary (flash) + boot counter
     floor_detect::init();           // last floor + threshold from NVS
     ota::init();                    // update result + trial-firmware check (confirmed on MQTT connect)
+
+    power::init();                  // light sleep + wake sources (CPU stays awake until the app is idle)
 
     if (!heartbeat::start()) {
         ESP_LOGE(TAG, "Startup failed: heartbeat");

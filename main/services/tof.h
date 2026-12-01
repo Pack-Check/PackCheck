@@ -35,7 +35,8 @@ void update();            // call every ~10 ms
 Reading get(Id id);
 
 bool sleep();             // stop ranging + XSHUT low (power saving)
-bool wake();              // full re-init (addresses are lost in shutdown)
+bool wake();              // full re-init (addresses are lost in shutdown), ~250 ms
+bool asleep();            // true between sleep() and wake()
 
 void set_verbose(bool on);
 bool verbose();

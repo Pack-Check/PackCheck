@@ -370,7 +370,9 @@ void update()
 
     if (s_state != State::Waiting) return;
     if (s_wait_ms && !clock_ms::elapsed(s_wait_since, s_wait_ms)) return;   // retry pause
-    if (!net_bus::app_idle() || !wifi::connected()) return;
+    // Start only when the internet really works (MQTT up), not just Wi-Fi:
+    // right after a router restart Wi-Fi is back before DNS/internet.
+    if (!net_bus::app_idle() || !wifi::connected() || !mqtt_link::connected()) return;
     if (battery::volts() > 0 && battery::percent() < MIN_BATTERY_PCT) return;
 
     s_state = State::Downloading;

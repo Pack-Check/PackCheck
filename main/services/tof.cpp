@@ -52,6 +52,7 @@ struct Sensor {
     uint8_t    addr = 0x29;
     const char* name = "";
     bool       ok = false;
+    bool       announced = false;   // "ready" logged once
     int        io_errors = 0;
     int        raw = -1;
     uint32_t   last_valid_ms = 0;
@@ -119,7 +120,8 @@ bool bring_up(Sensor& s)
         // collide with the other one.
         gpio_set_level(s.xshut, 0);
         ESP_LOGE(TAG, "%s failed to start", s.name);
-    } else {
+    } else if (!s.announced) {            // first start only: idle checks wake them every 30 s
+        s.announced = true;
         ESP_LOGI(TAG, "%s ready at 0x%02X (budget %lu us)",
                  s.name, s.addr, (unsigned long)s.dev.timing_budget_us());
     }
@@ -213,7 +215,7 @@ bool sleep()
         s.ok = false;
     }
     s_asleep = true;
-    ESP_LOGI(TAG, "Sensors off");
+    ESP_LOGD(TAG, "Sensors off");
     return true;
 }
 
@@ -222,6 +224,8 @@ bool wake()
     s_asleep = false;
     return bring_up_all();
 }
+
+bool asleep() { return s_asleep; }
 
 void set_verbose(bool on) { s_verbose = on; }
 bool verbose()            { return s_verbose; }

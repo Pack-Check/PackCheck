@@ -8,6 +8,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 
 static const char* TAG = "net_bus";
@@ -17,6 +18,7 @@ constexpr int STATUS_QUEUE  = 8;
 constexpr int COMMAND_QUEUE = 4;
 QueueHandle_t s_status = nullptr;
 QueueHandle_t s_cmd = nullptr;
+TaskHandle_t  s_app = nullptr;
 }
 
 namespace net_bus {
@@ -32,6 +34,8 @@ bool init()
     }
     return true;
 }
+
+void set_app_task(void* t) { s_app = static_cast<TaskHandle_t>(t); }
 
 bool post_status(const Status& s)
 {
@@ -49,7 +53,10 @@ bool next_status(Status& out)    { return s_status && xQueueReceive(s_status, &o
 bool post_command(const Command& c)
 {
     if (!s_cmd) return false;
-    if (xQueueSend(s_cmd, &c, 0) == pdTRUE) return true;
+    if (xQueueSend(s_cmd, &c, 0) == pdTRUE) {
+        if (s_app) xTaskNotifyGive(s_app);     // wake a sleeping app task at once
+        return true;
+    }
     ESP_LOGW(TAG, "Command queue full: message dropped");
     return false;
 }
@@ -58,6 +65,7 @@ namespace {
 std::atomic<bool> s_app_idle{false};
 std::atomic<bool> s_ota_busy{false};
 std::atomic<int>  s_ota_pct{0};
+std::atomic<bool> s_app_sleeping{false};
 }
 
 void set_app_idle(bool v)   { s_app_idle = v; }
@@ -66,5 +74,7 @@ void set_ota_busy(bool v)   { s_ota_busy = v; }
 bool ota_busy()             { return s_ota_busy; }
 void set_ota_progress(int v){ s_ota_pct = v; }
 int  ota_progress()         { return s_ota_pct; }
+void set_app_sleeping(bool v){ s_app_sleeping = v; }
+bool app_sleeping()         { return s_app_sleeping; }
 
 } // namespace net_bus
