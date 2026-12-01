@@ -1,0 +1,8 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Firmware signing key: NEVER commit it (whoever has it can update every cart)
+keys/
+*.pem
