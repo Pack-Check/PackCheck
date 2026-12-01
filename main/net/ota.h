@@ -15,14 +15,22 @@
  * During  : new tasks are refused with "UPDATING"; BLE scan
  *           paused; screen shows "Updating" when woken (button
  *           or movement, 15 s).
+ * Network : IPv4 only. No answer / dropped download -> retried
+ *           3 times (after 30 s, 2 min, 5 min; the cart is usable
+ *           in between), then FAILED. A wrong signature, wrong
+ *           version or missing file (HTTP 4xx) fails at once.
+ *           The log names every server it connects/redirects to.
+ * Reboot  : after REBOOTING the cart says {"online":false,
+ *           "reason":"update"} and disconnects cleanly (no Last Will).
  * Report  : retained JSON on .../ota/state:
- *           WAITING, DOWNLOADING (+progress), REBOOTING, FAILED
- *           (+reason), ALREADY, then after the restart UPDATED
- *           or ROLLED_BACK.
+ *           WAITING (+retry, retryInSec, reason while retrying),
+ *           DOWNLOADING (+progress), REBOOTING, FAILED (+reason),
+ *           ALREADY, then after the restart UPDATED or ROLLED_BACK.
  * ========================================================= */
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 namespace ota {
 
@@ -37,6 +45,9 @@ void on_mqtt_connected();                      // confirms a freshly updated fir
 State state();
 const char* name(State s);
 const char* target();                          // version being installed / last asked
+int retries();                                 // retries used so far (0..3)
+uint32_t retry_in_s();                         // seconds until the next try (0 = not waiting)
+bool report_due();                             // a state report is still to be sent
 
 // Next report for .../ota/state (JSON), if one is due
 bool take_report(char* out, size_t len);

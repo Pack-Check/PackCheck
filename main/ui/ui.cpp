@@ -76,8 +76,11 @@ void power(bool on)
     ESP_LOGI(TAG, "Screen %s (page %s)", on ? "ON" : "OFF", ui::name(s_m.page));
 }
 
+bool s_quiet_next = false;        // next page change must not switch the screen on
+
 void enter(ui::Page p, bool power_on = true)
 {
+    if (s_quiet_next) { power_on = false; s_quiet_next = false; }
     // During boot the logo stays up for BOOT_MIN_MS; remember the page.
     if (s_m.page == ui::Page::Boot && !clock_ms::elapsed(s_page_since, BOOT_MIN_MS)) {
         s_pending = p;
@@ -349,6 +352,7 @@ void wake()
 }
 
 bool screen_on() { return s_on; }
+void quiet_next() { s_quiet_next = true; }
 
 void set_floor(int floor)   { s_m.floor = floor; }
 void set_task_stage(uint8_t s) { s_m.task_stage = s; }

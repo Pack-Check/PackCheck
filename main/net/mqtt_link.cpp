@@ -33,6 +33,7 @@ constexpr uint32_t HELLO_WAIT_MS = 1500;  // after connecting: let retained mode
 constexpr int OFFLINE_QUEUE     = 16;     // task events kept while offline (RAM)
 const char* const ONLINE_MSG    = "{\"online\":true}";
 const char* const OFFLINE_MSG   = "{\"online\":false}";   // Last Will, sent by the broker
+const char* const GOODBYE_MSG   = "{\"online\":false,\"reason\":\"update\"}";  // before an update restart
 
 // ---------------------------------------------------------
 // SECTION: State
@@ -46,6 +47,7 @@ char s_topic_ota[96], s_topic_ota_state[96];
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_just_connected{false};
+std::atomic<bool> s_goodbye_done{false};   // clean disconnect before an update restart
 bool     s_hello_pending = false;        // first status after connect not sent yet
 uint32_t s_connected_at = 0;
 std::atomic<mqtt_link::State> s_state{mqtt_link::State::NotProvisioned};
@@ -352,10 +354,21 @@ void update()
     }
     if (s_connected) {
         ota::on_mqtt_connected();                      // confirms a fresh update (no rollback)
-        char rep[200];
+        char rep[256];
         if (ota::take_report(rep, sizeof rep)) {
             ESP_LOGI(TAG, "TX ota/state %s", rep);
             esp_mqtt_client_enqueue(s_client, s_topic_ota_state, rep, 0, QOS, 1, true);
+        }
+        // Update installed: once REBOOTING is out, say goodbye and disconnect
+        // cleanly, so the backend knows at once (no Last Will ~45 s later).
+        static uint32_t rebooting_at = 0;          // REBOOTING handed to the MQTT task
+        bool rebooting = ota::state() == ota::State::Rebooting && !ota::report_due();
+        if (rebooting && !rebooting_at) rebooting_at = clock_ms::now() | 1;
+        if (rebooting && !s_goodbye_done && clock_ms::elapsed(rebooting_at, 1000)) {   // let it go out first
+            esp_mqtt_client_publish(s_client, s_topic_online, GOODBYE_MSG, 0, QOS, 1);  // waits until sent
+            esp_mqtt_client_disconnect(s_client);
+            ESP_LOGI(TAG, "TX online %s, disconnected cleanly (restarting for the update)", GOODBYE_MSG);
+            s_goodbye_done = true;
         }
     }
 
@@ -373,6 +386,7 @@ void update()
 }
 
 State state()     { return s_state; }
+bool  goodbye_done() { return s_goodbye_done; }
 bool  connected() { return s_connected; }
 
 const char* name(State s)

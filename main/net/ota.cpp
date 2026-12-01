@@ -6,6 +6,7 @@
 #include "net/ota_config.h"
 #include "net/net_bus.h"
 #include "net/wifi.h"
+#include "net/mqtt_link.h"
 #include "services/ble_scan.h"
 #include "services/battery.h"
 #include "core/clock.h"
@@ -23,6 +24,9 @@
 #include "esp_crt_bundle.h"
 #include "esp_system.h"
 #include "nvs.h"
+#include "esp_heap_caps.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
 
 static const char* TAG = "ota";
 
@@ -36,6 +40,12 @@ constexpr int      MIN_BATTERY_PCT   = 20;              // when the gauge is rea
 constexpr uint32_t TASK_STACK        = 8192;
 constexpr UBaseType_t TASK_PRIO      = 3;
 constexpr const char* NVS_NS         = "ota";
+// Network trouble (no answer, dropped download) is retried this many
+// times, after these pauses, before the update is reported FAILED.
+// A wrong signature, wrong version or missing file is never retried.
+constexpr int      MAX_RETRIES       = 3;
+constexpr uint32_t RETRY_PAUSE_MS[MAX_RETRIES] = { 30 * 1000, 2 * 60 * 1000, 5 * 60 * 1000 };
+constexpr uint32_t GOODBYE_WAIT_MS   = 5000;            // max wait for the clean MQTT goodbye
 
 // ---------------------------------------------------------
 // SECTION: State
@@ -45,23 +55,33 @@ char s_target[32] = "";
 char s_url[256]   = "";
 SemaphoreHandle_t s_lock = nullptr;
 
+int      s_retries = 0;                 // retries used for the current request
+uint32_t s_wait_since = 0, s_wait_ms = 0; // pause before the next attempt (0 = none)
+
+// What the download is talking to (for the log; set by the HTTP events)
+char     s_host[96] = "";
+int      s_http_status = 0;
+
 bool     s_pending_verify = false;      // booted a fresh update, not confirmed yet
 bool     s_confirmed = false;
 
 // Report for .../ota/state
-char     s_report[200] = "";
+char     s_report[256] = "";
 bool     s_report_due = false;
 int      s_last_reported_pct = -1;
 
 const char* running_version() { return esp_app_get_description()->version; }
 
-void report(const char* state, const char* version, int progress, const char* reason)
+void report(const char* state, const char* version, int progress, const char* reason, int retry = -1)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int n = snprintf(s_report, sizeof s_report, "{\"state\":\"%s\",\"version\":\"%s\",\"fw\":\"%s\"",
                      state, version, running_version());
     if (progress >= 0 && n < (int)sizeof s_report)
         n += snprintf(s_report + n, sizeof s_report - n, ",\"progress\":%d", progress);
+    if (retry >= 0 && n < (int)sizeof s_report)
+        n += snprintf(s_report + n, sizeof s_report - n, ",\"retry\":%d,\"retryInSec\":%lu",
+                      retry, (unsigned long)(RETRY_PAUSE_MS[retry - 1] / 1000));
     if (reason && reason[0] && n < (int)sizeof s_report)
         n += snprintf(s_report + n, sizeof s_report - n, ",\"reason\":\"%s\"", reason);
     if (n < (int)sizeof s_report) snprintf(s_report + n, sizeof s_report - n, "}");
@@ -78,14 +98,91 @@ void nvs_target(const char* v)            // remember what we are installing (or
     nvs_close(h);
 }
 
+// Leave "update running" mode (tasks allowed again, BLE back on)
+void release()
+{
+    net_bus::set_ota_busy(false);
+    net_bus::set_ota_progress(0);
+    ble_scan::inhibit(false);
+}
+
 void finish_failed(const char* reason)
 {
     ESP_LOGE(TAG, "Update to %s FAILED: %s", s_target, reason);
     s_state = ota::State::Failed;
     report("FAILED", s_target, -1, reason);
-    net_bus::set_ota_busy(false);
-    net_bus::set_ota_progress(0);
-    ble_scan::inhibit(false);
+    release();
+}
+
+// Network trouble: try again later (up to MAX_RETRIES), then give up.
+void failed_try_again(const char* reason)
+{
+    if (s_retries >= MAX_RETRIES) {
+        char why[128];
+        snprintf(why, sizeof why, "%.90s (after %d retries)", reason, MAX_RETRIES);
+        finish_failed(why);
+        return;
+    }
+    s_retries++;
+    s_wait_ms = RETRY_PAUSE_MS[s_retries - 1];
+    s_wait_since = clock_ms::now();
+    ESP_LOGW(TAG, "Update to %s: %s -> retry %d/%d in %lu s", s_target, reason,
+             s_retries, MAX_RETRIES, (unsigned long)(s_wait_ms / 1000));
+    s_state = ota::State::Waiting;
+    report("WAITING", s_target, -1, reason, s_retries);
+    release();                                   // cart usable while waiting
+}
+
+// Log the IPv4 address(es) a host name resolves to (diagnosis only)
+void log_resolved(const char* host)
+{
+    if (!host[0]) return;
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host, nullptr, &hints, &res) != 0 || !res) {
+        ESP_LOGW(TAG, "  DNS: %s does not resolve", host);
+        return;
+    }
+    for (addrinfo* a = res; a; a = a->ai_next) {
+        char ip[16];
+        inet_ntoa_r(reinterpret_cast<sockaddr_in*>(a->ai_addr)->sin_addr, ip, sizeof ip);
+        ESP_LOGW(TAG, "  DNS: %s -> %s", host, ip);
+    }
+    freeaddrinfo(res);
+}
+
+void host_from_url(const char* url, char* out, size_t len)
+{
+    const char* p = strstr(url, "://");
+    p = p ? p + 3 : url;
+    size_t n = strcspn(p, "/:?");
+    if (n >= len) n = len - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+}
+
+// HTTP events: which server we talk to, and what it answered
+esp_err_t on_http(esp_http_client_event_t* e)
+{
+    switch (e->event_id) {
+        case HTTP_EVENT_ON_CONNECTED:
+            ESP_LOGI(TAG, "  connected to %s", s_host);
+            break;
+        case HTTP_EVENT_ON_HEADER:
+            if (e->header_key && e->header_value && strcasecmp(e->header_key, "Location") == 0) {
+                host_from_url(e->header_value, s_host, sizeof s_host);
+                ESP_LOGI(TAG, "  redirected to %s", s_host);
+            }
+            break;
+        case HTTP_EVENT_ON_HEADERS_COMPLETE:
+            s_http_status = esp_http_client_get_status_code(e->client);
+            break;
+        default:
+            break;
+    }
+    return ESP_OK;
 }
 
 // ---------------------------------------------------------
@@ -93,25 +190,39 @@ void finish_failed(const char* reason)
 // ---------------------------------------------------------
 void ota_task(void*)
 {
-    ESP_LOGI(TAG, "Downloading %s from %s", s_target, s_url);
+    ESP_LOGI(TAG, "Downloading %s from %s%s", s_target, s_url, s_retries ? " (retry)" : "");
     report("DOWNLOADING", s_target, 0, nullptr);
+    host_from_url(s_url, s_host, sizeof s_host);
+    s_http_status = 0;
 
     esp_http_client_config_t http = {};
     http.url = s_url;
     http.crt_bundle_attach = esp_crt_bundle_attach;     // GitHub's certificate chain
     http.timeout_ms = 15000;
-    http.buffer_size = 8192;                            // GitHub redirect headers are long
-    http.buffer_size_tx = 2048;
+    http.buffer_size = 8192;                            // GitHub headers have ~4 KB lines
+    http.buffer_size_tx = 2048;                         // redirect links are ~1 KB
     http.keep_alive_enable = true;
     http.max_redirection_count = 5;
+    http.addr_type = HTTP_ADDR_TYPE_INET;               // IPv4 only (no IPv6 attempts)
+    http.event_handler = on_http;
 
     esp_https_ota_config_t cfg = {};
     cfg.http_config = &http;
+    cfg.buffer_caps = MALLOC_CAP_SPIRAM;                // 8 KB write buffer in PSRAM, not RAM
 
     esp_https_ota_handle_t h = nullptr;
     esp_err_t err = esp_https_ota_begin(&cfg, &h);
     if (err != ESP_OK) {
-        finish_failed(esp_err_to_name(err));
+        char why[128];
+        if (s_http_status >= 400 && s_http_status < 500) {
+            snprintf(why, sizeof why, "file not found on %.60s (HTTP %d)", s_host, s_http_status);
+            finish_failed(why);                         // wrong link: retrying won't help
+        } else {
+            if (s_http_status >= 500) snprintf(why, sizeof why, "server error %d from %.60s", s_http_status, s_host);
+            else                      snprintf(why, sizeof why, "no answer from %.60s", s_host);
+            log_resolved(s_host);
+            failed_try_again(why);
+        }
         vTaskDelete(nullptr);
         return;
     }
@@ -134,12 +245,14 @@ void ota_task(void*)
         net_bus::set_ota_progress(pct);
         if (pct / 25 != s_last_reported_pct / 25) {            // 0, 25, 50, 75 %
             s_last_reported_pct = pct;
-            ESP_LOGI(TAG, "Downloading %s: %d%%", s_target, pct);
-            report("DOWNLOADING", s_target, pct, nullptr);
+            ESP_LOGI(TAG, "Downloading %s: %d%%", s_target, pct / 25 * 25);
+            report("DOWNLOADING", s_target, pct / 25 * 25, nullptr);
         }
     }
+    s_last_reported_pct = -1;
 
-    if (err == ESP_OK && esp_https_ota_is_complete_data_received(h)) {
+    bool complete = err == ESP_OK && esp_https_ota_is_complete_data_received(h);
+    if (complete) {
         err = esp_https_ota_finish(h);          // checks the image AND its signature
     } else {
         esp_https_ota_abort(h);
@@ -147,9 +260,12 @@ void ota_task(void*)
     }
 
     if (err != ESP_OK) {
-        finish_failed(err == ESP_ERR_OTA_VALIDATE_FAILED
-                      ? "image rejected (not signed with the team key, or damaged)"
-                      : esp_err_to_name(err));
+        if (err == ESP_ERR_OTA_VALIDATE_FAILED)
+            finish_failed("image rejected (not signed with the team key, or damaged)");
+        else if (!complete)
+            failed_try_again("download interrupted");   // connection dropped half way
+        else
+            finish_failed(esp_err_to_name(err));
         vTaskDelete(nullptr);
         return;
     }
@@ -159,7 +275,15 @@ void ota_task(void*)
     s_state = ota::State::Rebooting;
     ESP_LOGI(TAG, "Update to %s installed and signature OK: restarting", s_target);
     report("REBOOTING", s_target, 100, nullptr);
-    vTaskDelay(pdMS_TO_TICKS(3000));            // let the report reach the broker
+
+    // Clean goodbye: the REBOOTING report goes out, then the cart says
+    // {"online":false,"reason":"update"} and disconnects properly (so the
+    // broker does not fire the Last Will 30-45 s later).
+    uint32_t t0 = clock_ms::now();
+    while (!mqtt_link::goodbye_done() && mqtt_link::connected() &&
+           !clock_ms::elapsed(t0, GOODBYE_WAIT_MS))
+        vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(300));
     esp_restart();
 }
 
@@ -227,6 +351,8 @@ bool request(const char* version, const char* url, char* why, size_t why_len)
     xSemaphoreGive(s_lock);
     s_state = State::Waiting;
     s_last_reported_pct = -1;
+    s_retries = 0;                              // a new request starts with a fresh set of retries
+    s_wait_ms = 0;
     ESP_LOGI(TAG, "Update to %s scheduled: starts when the cart is idle and parked", version);
     report("WAITING", version, -1, nullptr);
     snprintf(why, why_len, "scheduled");
@@ -243,6 +369,7 @@ void update()
     }
 
     if (s_state != State::Waiting) return;
+    if (s_wait_ms && !clock_ms::elapsed(s_wait_since, s_wait_ms)) return;   // retry pause
     if (!net_bus::app_idle() || !wifi::connected()) return;
     if (battery::volts() > 0 && battery::percent() < MIN_BATTERY_PCT) return;
 
@@ -264,6 +391,16 @@ void on_mqtt_connected()
 }
 
 State state()          { return s_state; }
+int retries()          { return s_retries; }
+
+uint32_t retry_in_s()
+{
+    if (s_state != State::Waiting || !s_wait_ms) return 0;
+    uint32_t gone = clock_ms::now() - s_wait_since;
+    return gone >= s_wait_ms ? 0 : (s_wait_ms - gone) / 1000;
+}
+
+bool report_due()      { return s_report_due; }
 const char* target()   { return s_target; }
 
 const char* name(State s)

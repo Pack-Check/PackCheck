@@ -673,6 +673,7 @@ void app_loop(void*)
                 shown = busy;
                 if (busy) ESP_LOGI(TAG, "Firmware update running: tasks refused, screen on demand");
                 else      ESP_LOGI(TAG, "Firmware update ended");
+                if (!busy && !ui::screen_on()) ui::quiet_next();   // nobody is looking: stay off
                 show_rest_page();
             }
         }

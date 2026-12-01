@@ -15,6 +15,6 @@
 namespace ota_config {
 
 constexpr const char* URL_PREFIX =
-        "https://github.com/Pack-Check/packcheck-firmware/releases/download/";
+    "https://github.com/Pack-Check/packcheck-firmware/releases/download/";
 
 } // namespace ota_config

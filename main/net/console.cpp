@@ -138,7 +138,13 @@ void cmd_show()
     if (f >= 0) printf("  Floor    : %d", f); else printf("  Floor    : unknown");
     printf(" (threshold %d dBm)\n", floor_detect::threshold());
     if (ota::state() != ota::State::Idle)
-        printf("  Update   : %s %s\n", ota::name(ota::state()), ota::target());
+    {
+        if (ota::retry_in_s())
+            printf("  Update   : %s %s (retry %d/3 in %lu s)\n", ota::name(ota::state()), ota::target(),
+                   ota::retries(), (unsigned long)ota::retry_in_s());
+        else
+            printf("  Update   : %s %s\n", ota::name(ota::state()), ota::target());
+    }
     printf("  BLE      : %s, %lu packets heard\n\n",
            ble_scan::running() ? "scanning" : "paused (cart parked: floor cannot change)",
            (unsigned long)ble_scan::packets());

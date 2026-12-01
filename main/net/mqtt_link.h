@@ -16,6 +16,9 @@
  *           - Online state on  packcheck/v1/cart/<id>/online  (retained):
  *             {"online":true} on connect, {"online":false} published by
  *             the BROKER (Last Will) if the cart vanishes (~45 s).
+ *             Before restarting for a firmware update the cart itself
+ *             publishes {"online":false,"reason":"update"} and
+ *             disconnects cleanly (the broker then drops the Last Will).
  *           - Retained task messages are ignored (always stale).
  *           - Task events while offline are queued (16, RAM) and sent
  *             after the reconnect with "ago" (seconds since the event).
@@ -39,5 +42,6 @@ void  update();          // NET task, every ~50 ms
 State state();
 bool  connected();
 const char* name(State s);
+bool  goodbye_done();    // update restart: offline message sent, disconnected
 
 } // namespace mqtt_link

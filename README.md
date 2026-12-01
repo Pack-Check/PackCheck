@@ -86,13 +86,25 @@ signed with `keys/packcheck_signing_key.pem`).
 
 | Topic | Direction | Retain | Payload |
 |---|---|---|---|
-| `packcheck/v1/cart/<id>/ota` | team -> cart | allowed | `{"version":"0.13.1","url":"https://github.com/<user>/<repo>/releases/download/v0.13.1/packcheck.bin"}` |
-| `packcheck/v1/cart/<id>/ota/state` | cart -> team | yes | `{"state":"DOWNLOADING","version":"0.13.1","fw":"0.13.0","progress":50}` |
+| `packcheck/v1/cart/<id>/ota` | team -> cart | allowed | `{"version":"0.14.1","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v0.14.1/packcheck.bin"}` |
+| `packcheck/v1/cart/<id>/ota/state` | cart -> team | yes | `{"state":"DOWNLOADING","version":"0.14.1","fw":"0.14.0","progress":50}` |
 
 States: WAITING (until idle and parked), DOWNLOADING (0/25/50/75 %),
 REBOOTING, FAILED (+reason), ALREADY, then UPDATED or ROLLED_BACK after the
 restart. During an update new tasks are refused with `"refused":"UPDATING"`.
 New firmware must reach MQTT within 10 minutes or the cart rolls back.
+
+Network trouble (no answer, download cut off) is retried 3 times, after
+30 s, 2 min and 5 min; meanwhile the state is WAITING with
+`"retry":n,"retryInSec":s,"reason":"..."` and the cart works normally.
+A wrong signature, wrong version or missing file fails at once.
+Downloads use IPv4 only; the log names each server contacted
+(`connected to ...`, `redirected to ...`, DNS result on failure).
+
+Before the update restart the cart publishes
+`{"online":false,"reason":"update"}` (retained) on `.../online` and
+disconnects cleanly, so the backend knows at once that the cart is
+restarting for an update (back within ~15 s with `{"online":true}`).
 
 The allowed link prefix is in `main/net/ota_config.h`.
 

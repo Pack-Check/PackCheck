@@ -38,6 +38,8 @@ Page page();
 // DISPLAY_WAKE button: power on, restart the off-timer.
 void wake();
 bool screen_on();
+// The next page change keeps the screen as it is (off stays off).
+void quiet_next();
 
 // Status from other modules (Wi-Fi and BLE floor come in later steps)
 void set_floor(int floor);         // -1 = unknown
