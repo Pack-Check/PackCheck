@@ -45,6 +45,7 @@
 #include <cstdint>
 #include "services/occupancy.h"
 #include "services/motion.h"
+#include "logic/task_id.h"
 
 namespace task {
 
@@ -76,7 +77,7 @@ struct Info {
     int  floor;          // destination floor
     char room[8];
     char type[16];       // "Check-in", "Check-out", ...
-    char id[24];         // server taskId ("" if the server sent none)
+    char id[logic::TASK_ID_SIZE];   // server taskId ("" if the server sent none)
 };
 
 void init();

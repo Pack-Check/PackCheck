@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include "logic/task_id.h"
 
 namespace net_bus {
 
@@ -18,7 +19,7 @@ namespace net_bus {
 // ---------------------------------------------------------
 struct Status {
     char task_status[24];   // v1 names: IDLE, WAITING_FOR_ACCEPT, ...
-    char task_id[24];       // "" when idle
+    char task_id[logic::TASK_ID_SIZE];   // "" when idle
     bool occupied;
     bool moving;            // motion at send time; a change alone sends nothing
     int  floor;             // -1 = unknown (BLE step fills this)
@@ -38,7 +39,7 @@ struct Command {
     int  floor;
     char room[8];
     char task_type[16];
-    char task_id[24];       // Task and Cancel
+    char task_id[logic::TASK_ID_SIZE];   // Task and Cancel (never shortened: see logic/task_id.h)
     // Mode
     bool maintenance;
 };

@@ -16,7 +16,7 @@ Cart ID example: `CRT012026`. All topics: `packcheck/v1/cart/<cartId>/...`
 | `.../ota` | team only -> cart | allowed | `{"version":"0.15.1","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v0.15.1/packcheck.bin"}` |
 | `.../ota/state` | cart -> team | YES | `{"state":"DOWNLOADING","version":"0.15.1","fw":"0.15.0","progress":50}` (+`reason` on FAILED, +`retry`/`retryInSec`/`reason` while retrying) |
 
-QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed for cancel, duplicate detection and the ack/resend rule below.
+QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed for cancel, duplicate detection and the ack/resend rule below. **`taskId` is at most 39 characters** (a UUID is 36). A task or cancel with a longer `taskId` is ignored by the cart (logged), never shortened: a shortened ID would come back in `status` as a different ID.
 
 **Changed from the Arduino firmware:** the cart detects its floor itself (BLE) and sends `floor` in `status`. It no longer sends `bssids[]` and ignores `.../floor`.
 
@@ -60,7 +60,7 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 ## Backend checklist (Spring Boot)
 - [ ] Subscribe `packcheck/v1/cart/+/status`, `packcheck/v1/cart/+/online`, `packcheck/v1/cart/+/ota/state`
 - [ ] Take `floor` from `status` (stop resolving it from `bssids`; stop publishing `.../floor`)
-- [ ] Send a `taskId` with every task
+- [ ] Send a `taskId` with every task (max 39 characters)
 - [ ] Never publish to `/task` with Retain
 - [ ] Task ack: mark task SENT; if no `WAITING_FOR_ACCEPT` with that taskId within ~10 s, resend (cart ignores duplicates) or reassign
 - [ ] `online:false`: mark cart unavailable, reassign its pending tasks. With `"reason":"update"`: show "updating", expect `online:true` within ~1 min

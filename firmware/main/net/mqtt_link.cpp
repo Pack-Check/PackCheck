@@ -8,6 +8,7 @@
 #include "net/wifi.h"
 #include "net/ota.h"
 #include "core/clock.h"
+#include "logic/task_id.h"
 
 #include <atomic>
 #include <cstdio>
@@ -60,7 +61,7 @@ bool s_have_latest = false;
 struct Queued { net_bus::Status st; uint32_t at_ms; };
 Queued s_queue[OFFLINE_QUEUE];
 int    s_q_head = 0, s_q_count = 0;
-char   s_last_task_status[24] = "", s_last_task_id[24] = "";
+char   s_last_task_status[24] = "", s_last_task_id[logic::TASK_ID_SIZE] = "";
 
 // ---------------------------------------------------------
 // SECTION: Incoming messages (MQTT task context)
@@ -101,6 +102,14 @@ void handle_message(esp_mqtt_event_handle_t e)
     if (topic_is(e, s_topic_task)) {
         const char* action = str_item(root, "action");
         const char* id = str_item(root, "taskId");
+        if (!logic::task_id_fits(id)) {
+            // Never shorten an ID: the status would carry a different one
+            // and the backend could not match it. Ignore the message.
+            ESP_LOGE(TAG, "Task message ignored: taskId longer than %d characters (%d)",
+                     (int)logic::TASK_ID_MAX_LEN, (int)strlen(id));
+            cJSON_Delete(root);
+            return;
+        }
         if (id) snprintf(c.task_id, sizeof c.task_id, "%s", id);
         if (action && strcmp(action, "cancel") == 0) {
             c.type = net_bus::CmdType::Cancel;
