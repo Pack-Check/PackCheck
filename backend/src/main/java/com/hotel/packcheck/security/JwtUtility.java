@@ -2,7 +2,6 @@ package com.hotel.packcheck.security;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -38,12 +37,12 @@ public class JwtUtility {
                 );
 
         return Jwts.builder()
-                .setSubject(loginId)
-                .setIssuedAt(now)
-                .setExpiration(expiry)
+                .subject(loginId)
+                .issuedAt(now)
+                .expiration(expiry)
                 .signWith(
                         secretKey,
-                        SignatureAlgorithm.HS256
+                        Jwts.SIG.HS256
                 )
                 .compact();
     }
@@ -66,10 +65,10 @@ public class JwtUtility {
 
     private Claims getClaims(String token) {
 
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
+        return Jwts.parser()
+                .verifyWith(secretKey)
                 .build()
-                .parseClaimsJws(token)
-                .getBody();
+                .parseSignedClaims(token)
+                .getPayload();
     }
 }
