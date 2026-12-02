@@ -5,6 +5,7 @@
 #include "services/ble_scan.h"
 #include "services/beacons.h"
 #include "core/clock.h"
+#include "logic/top_n.h"
 
 #include <algorithm>
 #include <atomic>
@@ -245,13 +246,14 @@ int snapshot(Seen* out, int max, uint32_t max_age_ms, uint32_t window_ms, bool o
 {
     if (!s_lock) return 0;          // BLE not started (yet): nothing heard
     uint32_t now = clock_ms::now();
-    int n = 0;
+    // Every candidate is offered; TopN keeps the strongest 'max'
+    // (stopping at 'max' would keep the first ones in table order).
+    logic::TopN<Seen> top(out, max);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (const auto& d : s_dev) {
         if (!d.used || now - d.last_ms > max_age_ms) continue;
         if (ours_only && d.kind == Kind::Other) continue;
-        if (n >= max) break;
-        Seen& s = out[n++];
+        Seen s;
         memcpy(s.mac, d.mac, 6);
         s.kind = d.kind;
         s.floor = d.floor;
@@ -263,10 +265,10 @@ int snapshot(Seen* out, int max, uint32_t max_age_ms, uint32_t window_ms, bool o
         for (uint32_t t : d.times)
             if (t && now - t <= window_ms) s.hits++;
         s.battery = d.battery;
+        top.offer(s);
     }
     xSemaphoreGive(s_lock);
-    std::sort(out, out + n, [](const Seen& a, const Seen& b) { return a.rssi > b.rssi; });
-    return n;
+    return top.finish();                         // strongest first
 }
 
 const char* name(Kind k)
