@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include "logic/floor_rule.h"
 
 namespace beacons {
 
@@ -26,7 +27,7 @@ namespace beacons {
 extern const uint8_t PACKCHECK_UUID[16];
 
 constexpr int MAX_ENTRIES = 32;
-constexpr int MAX_FLOOR   = 199;   // floors 0..199 (basements: later)
+constexpr int MAX_FLOOR   = logic::MAX_FLOOR;   // floors 0..127 (int8_t storage; basements: later)
 
 struct Entry {
     uint8_t mac[6];                // as printed: mac[0] is the first byte "62:.."

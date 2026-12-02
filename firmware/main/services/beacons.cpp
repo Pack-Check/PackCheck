@@ -86,7 +86,7 @@ int lookup(const uint8_t mac[6])
 
 bool add(const uint8_t mac[6], int floor)
 {
-    if (floor < 0 || floor > MAX_FLOOR) return false;
+    if (!logic::floor_valid(floor)) return false;    // also keeps it in int8_t range
     Lock l;
     int i = find(mac);
     if (i < 0) {

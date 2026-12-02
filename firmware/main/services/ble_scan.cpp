@@ -130,7 +130,7 @@ int on_gap_event(struct ble_gap_event* ev, void*)
 
     ble_scan::Kind kind = ble_scan::Kind::Other;
     int floor = -1;
-    if (p.ibeacon_ours && p.major <= beacons::MAX_FLOOR) {
+    if (p.ibeacon_ours && logic::floor_valid(p.major)) {
         kind = ble_scan::Kind::IBeacon;
         floor = p.major;
     } else if ((floor = beacons::lookup(mac)) >= 0) {
