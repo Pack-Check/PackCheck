@@ -124,14 +124,24 @@ void release()
     ble_scan::inhibit(false);
 }
 
+// Both failure paths below hand the OTA over to request() the moment
+// they release s_lock: a new request may then overwrite s_target and
+// start a new download. So, in this order:
+//   1. release()  : cart back to normal BEFORE a new download can start
+//                   (afterwards it would undo the new download's busy flag
+//                   and BLE pause)
+//   2. under the lock: copy what the report needs, change the state
+//   3. log + report from the copies, never from s_target
 void finish_failed(const char* reason)
 {
-    ESP_LOGE(TAG, "Update to %s FAILED: %s", s_target, reason);
+    release();
+    char target[sizeof s_target];
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(target, s_target, sizeof target);
     s_state = ota::State::Failed;
     xSemaphoreGive(s_lock);
-    report("FAILED", s_target, -1, reason);
-    release();
+    ESP_LOGE(TAG, "Update to %s FAILED: %s", target, reason);
+    report("FAILED", target, -1, reason);
 }
 
 // Network trouble: try again later (up to MAX_RETRIES), then give up.
@@ -143,16 +153,20 @@ void failed_try_again(const char* reason)
         finish_failed(why);
         return;
     }
+    release();                                   // cart usable while waiting
+    char target[sizeof s_target];
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(target, s_target, sizeof target);
     s_retries++;
-    s_wait_ms = RETRY_PAUSE_MS[s_retries - 1];
+    int retry = s_retries;
+    uint32_t wait_ms = RETRY_PAUSE_MS[retry - 1];
+    s_wait_ms = wait_ms;
     s_wait_since = clock_ms::now();
     s_state = ota::State::Waiting;
     xSemaphoreGive(s_lock);
-    ESP_LOGW(TAG, "Update to %s: %s -> retry %d/%d in %lu s", s_target, reason,
-             s_retries, MAX_RETRIES, (unsigned long)(s_wait_ms / 1000));
-    report("WAITING", s_target, -1, reason, s_retries);
-    release();                                   // cart usable while waiting
+    ESP_LOGW(TAG, "Update to %s: %s -> retry %d/%d in %lu s", target, reason,
+             retry, MAX_RETRIES, (unsigned long)(wait_ms / 1000));
+    report("WAITING", target, -1, reason, retry);
 }
 
 // Log the IPv4 address(es) a host name resolves to (diagnosis only)
