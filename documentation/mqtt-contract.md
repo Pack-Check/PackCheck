@@ -54,8 +54,13 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 ## Cart behaviour
 - Duplicate taskId for the current task: ignored.
 - Cancel with a taskId that is not the current task: ignored.
-- Retained task messages: ignored.
+- Retained task messages: ignored **only when the broker replays them at subscribe time**. Under MQTT 3.1.1 a retained task published while the cart is already subscribed arrives without the retain flag, so the cart treats it as a normal task (and ignores it after the next reconnect). The cart cannot detect this case: the broker must block it (see the broker checklist).
 - Task details (floor/room/type) are hidden on the cart screen until the bellboy presses ACCEPT.
+
+## Broker checklist (EMQX)
+- [ ] Only the backend account may publish `packcheck/v1/cart/+/task` (deny everyone else)
+- [ ] Refuse retained publishes on `packcheck/v1/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
+- [ ] ACL: only the team/backend account may publish `packcheck/v1/cart/+/ota`
 
 ## Backend checklist (Spring Boot)
 - [ ] Subscribe `packcheck/v1/cart/+/status`, `packcheck/v1/cart/+/online`, `packcheck/v1/cart/+/ota/state`

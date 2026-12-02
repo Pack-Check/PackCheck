@@ -81,6 +81,13 @@ void handle_message(esp_mqtt_event_handle_t e)
 {
     // A retained task is always stale (stored on the broker, not just
     // sent): never act on it. The backend must not set Retain on tasks.
+    // LIMITATION (MQTT 3.1.1): the flag is only set when the broker
+    // REPLAYS a stored message at subscribe time. A retained task
+    // published while the cart is already subscribed arrives with
+    // retain = 0 and cannot be told apart from a normal task; it is
+    // replayed (and ignored) only after the next reconnect. So the
+    // broker must refuse retained publishes on .../task (ACL), see
+    // documentation/mqtt-contract.md.
     if (e->retain && topic_is(e, s_topic_task)) {
         ESP_LOGW(TAG, "Retained task message ignored (%d bytes): tasks must not be "
                       "published with Retain", e->data_len);
