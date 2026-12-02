@@ -31,6 +31,7 @@
 #pragma once
 
 #include <cstdint>
+#include "logic/floor_rule.h"
 
 namespace floor_detect {
 
@@ -46,7 +47,7 @@ int  threshold();
 bool set_threshold(int dbm);       // -100..-30, saved in NVS
 
 // For 'floor watch': best beacon per floor right now
-struct FloorView { int floor; int rssi; int hits; };
+using FloorView = logic::FloorSignal;   // { floor, rssi, hits }
 int  view(FloorView* out, int max);
 bool moved_recently();
 

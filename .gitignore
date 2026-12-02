@@ -74,6 +74,7 @@ frontend/packcheck-frontend-inventory.txt
 # Firmware (ESP32-S3 / ESP-IDF)
 # ------------------------------------------
 firmware/build/
+firmware/test/host/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/

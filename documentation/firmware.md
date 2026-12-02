@@ -67,6 +67,8 @@ flowchart LR
 
 Design rules: one module per job; drivers know no business logic; `board_pins.h` is the only place with pin numbers; the app task never blocks on the network; settings and calibration live in flash and survive updates.
 
+**Pure rules (`main/logic/`).** The decisions that can be checked without hardware live in header-only files with no ESP-IDF includes: floor rules (`floor_rule.h`), keeping the strongest beacons (`top_n.h`), occupancy per sensor (`occupancy_rule.h`), calibration baseline (`calibration_rule.h`) and the taskId limit (`task_id.h`). The services call them; the host unit tests test them.
+
 ## How the device works
 
 The bellboy only ever presses ACCEPT; everything else (moving, loading, unloading, completing) is detected by the cart's sensors and reported to the backend.
@@ -187,6 +189,18 @@ Provisioning (USB only):
 | Power | Motion wake-up on GPIO 13 | Not yet confirmed in a log |
 | Power | Average current, run time per charge | Not measured (hardware fix first) |
 | Battery | Percentage from the MAX17043 | Fails on the prototype; gauge replacement planned |
+
+## Unit tests (host)
+
+The rules in `main/logic/` are tested on a PC (no ESP32, no ESP-IDF; CMake and a C++17 compiler):
+
+```bash
+cmake -S firmware/test/host -B firmware/test/host/build
+cmake --build firmware/test/host/build
+ctest --test-dir firmware/test/host/build --output-on-failure
+```
+
+CI runs them in the `firmware-tests` job. Drivers, BLE, Wi-Fi, MQTT and OTA need the hardware or the network and are covered by the hardware tests above.
 
 ## Known limitations and next steps
 

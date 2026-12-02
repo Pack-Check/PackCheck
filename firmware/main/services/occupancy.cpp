@@ -6,6 +6,7 @@
 #include "services/calibration.h"
 #include "services/tof.h"
 #include "core/clock.h"
+#include "logic/occupancy_rule.h"
 
 #include "esp_log.h"
 
@@ -70,15 +71,12 @@ Change update()
     s_dbg.near_mm = n.mm;   s_dbg.near_no_target = n.no_target;
     // Per sensor: baseline distance -> v1 rule; baseline NO_TARGET ->
     // anything appearing in range means occupied.
-    auto judge = [](const tof::Reading& r, bool usable, int base, int thr, int& diff) {
-        diff = 0;
-        if (!usable || r.no_target || r.mm <= 0) return false;
-        if (base == calibration::NO_TARGET) { diff = 9999; return true; }
-        diff = base - r.mm;
-        return diff >= thr;
-    };
-    bool f_occ = judge(f, f_usable, cal.tof1_mm, FAR_THRESHOLD_MM,  s_dbg.far_diff);
-    bool n_occ = judge(n, n_usable, cal.tof2_mm, NEAR_THRESHOLD_MM, s_dbg.near_diff);
+    // Rule: logic/occupancy_rule.h
+    static_assert(logic::BASELINE_NO_TARGET == calibration::NO_TARGET, "same marker");
+    bool f_occ = logic::sensor_sees_load({ f_usable, f.no_target, f.mm }, cal.tof1_mm,
+                                         FAR_THRESHOLD_MM, s_dbg.far_diff);
+    bool n_occ = logic::sensor_sees_load({ n_usable, n.no_target, n.mm }, cal.tof2_mm,
+                                         NEAR_THRESHOLD_MM, s_dbg.near_diff);
     bool occupied = f_occ || n_occ;
     s_dbg.raw_occupied = occupied;
 

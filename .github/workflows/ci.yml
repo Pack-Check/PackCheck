@@ -95,6 +95,21 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           idf.py size
 
+  firmware-tests:
+    name: Firmware unit tests (host)
+    # Pure decision rules in firmware/main/logic, built for the PC:
+    # no ESP32 and no ESP-IDF needed.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Build tests
+        run: |
+          cmake -S firmware/test/host -B firmware/test/host/build
+          cmake --build firmware/test/host/build
+      - name: Run tests
+        run: ctest --test-dir firmware/test/host/build --output-on-failure
+
   all-checks:
     name: All CI checks
     if: ${{ always() }}
@@ -102,15 +117,17 @@ jobs:
       - frontend
       - backend
       - firmware
+      - firmware-tests
     runs-on: ubuntu-latest
     steps:
       - name: Verify every CI job succeeded
-        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' }}
+        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' || needs.firmware-tests.result != 'success' }}
         run: |
           echo "At least one CI job did not succeed."
           echo "Frontend: ${{ needs.frontend.result }}"
           echo "Backend: ${{ needs.backend.result }}"
           echo "Firmware: ${{ needs.firmware.result }}"
+          echo "Firmware tests: ${{ needs.firmware-tests.result }}"
           exit 1
       - name: Report all checks passed
         run: echo "Approval and all CI checks passed."

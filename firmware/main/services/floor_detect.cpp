@@ -6,6 +6,7 @@
 #include "services/ble_scan.h"
 #include "services/floor_history.h"
 #include "core/clock.h"
+#include "logic/floor_rule.h"
 
 #include <atomic>
 #include <cstdio>
@@ -57,15 +58,7 @@ int collect(floor_detect::FloorView* out, int max)
 {
     ble_scan::Seen seen[MAX_SEEN];             // ~1 KB stack; called from 2 tasks
     int n = ble_scan::snapshot(seen, MAX_SEEN, STALE_MS, floor_detect::WINDOW_MS, true);
-    int m = 0;
-    for (int i = 0; i < n; i++) {               // seen[] is strongest first
-        int f = seen[i].floor;
-        bool have = false;
-        for (int k = 0; k < m; k++) if (out[k].floor == f) { have = true; break; }
-        if (have || m >= max) continue;
-        out[m++] = { f, seen[i].rssi, seen[i].hits };
-    }
-    return m;
+    return logic::best_per_floor(seen, n, out, max);   // seen[] is strongest first
 }
 
 void set_floor(int f, const char* why, int rssi, int hits)
@@ -138,30 +131,26 @@ void update(bool moving)
     int cur = s_floor;
     int thr = s_threshold;
 
-    // Strongest CLOSE floor (rules 1 and 2)
-    const FloorView* best = nullptr;
-    const FloorView* mine = nullptr;
-    for (int i = 0; i < n; i++) {
-        if (f[i].floor == cur) mine = &f[i];
-        if (f[i].rssi >= thr && f[i].hits >= MIN_HITS && (!best || f[i].rssi > best->rssi)) best = &f[i];
-    }
-    if (!best || best->floor == cur) return;
-
+    // Rules 1-4: logic/floor_rule.h
+    const logic::FloorParams p{ thr, MIN_HITS, MARGIN_DB };
+    logic::FloorDecision d = logic::decide_floor(f, n, cur, moved_recently(), p);
+    const FloorView& best = d.best;
     char why[48];
-    snprintf(why, sizeof why, "beacon %d dBm, %d packets in 6 s", best->rssi, best->hits);
-    if (cur < 0) {                                        // first fix: no motion needed
-        set_floor(best->floor, why, best->rssi, best->hits);
-        return;
+    switch (d.action) {
+        case logic::FloorAction::Keep:
+            return;
+        case logic::FloorAction::BlockMargin:
+            log_block(Type::BlockMargin, cur, best, d.mine_rssi);
+            return;
+        case logic::FloorAction::BlockParked:
+            log_block(Type::BlockParked, cur, best, 0);
+            return;
+        case logic::FloorAction::First:                  // first fix: no motion needed
+        case logic::FloorAction::Switch:
+            snprintf(why, sizeof why, "beacon %d dBm, %d packets in 6 s", best.rssi, best.hits);
+            set_floor(best.floor, why, best.rssi, best.hits);
+            return;
     }
-    if (mine && best->rssi < mine->rssi + MARGIN_DB) {    // rule 3
-        log_block(Type::BlockMargin, cur, *best, mine->rssi);
-        return;
-    }
-    if (!moved_recently()) {                              // rule 4
-        log_block(Type::BlockParked, cur, *best, 0);
-        return;
-    }
-    set_floor(best->floor, why, best->rssi, best->hits);
 }
 
 int current()   { return s_floor; }
