@@ -6,6 +6,7 @@
 #include "services/tof.h"
 #include "services/motion.h"
 #include "core/clock.h"
+#include "logic/calibration_rule.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,16 +39,20 @@ calibration::Data s_data = { 0, 0, 0, 0, false };
 bool     s_running = false;
 int      s_slots = 0;            // sample slots taken
 int      s_n1 = 0, s_n2 = 0;     // valid samples per sensor
+bool     s_down1 = false, s_down2 = false;   // sensor stopped responding at some point
 int      s_buf1[SAMPLES];
 int      s_buf2[SAMPLES];
 uint32_t s_started = 0;
 uint32_t s_last_sample = 0;
 
-bool save()
+bool save(const calibration::Data& d)
 {
     nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
-    esp_err_t e = nvs_set_blob(h, NVS_KEY, &s_data, sizeof(s_data));
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "Save failed: NVS not available");
+        return false;
+    }
+    esp_err_t e = nvs_set_blob(h, NVS_KEY, &d, sizeof(d));
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
     if (e != ESP_OK) ESP_LOGE(TAG, "Save failed: %s", esp_err_to_name(e));
@@ -65,12 +70,6 @@ bool load()
     if (e != ESP_OK || len != sizeof(d)) return false;
     s_data = d;
     return true;
-}
-
-int median_of(int* v, int n)
-{
-    std::sort(v, v + n);
-    return v[n / 2];
 }
 
 const char* s_last_error = "";
@@ -112,6 +111,7 @@ bool start()
     if (s_running) return false;
     s_running = true;
     s_slots = s_n1 = s_n2 = 0;
+    s_down1 = s_down2 = false;
     s_started = s_last_sample = clock_ms::now();
     s_last_error = "";
     ESP_LOGI(TAG, "CALIBRATION STARTED: keep the cart EMPTY and STILL (~5 s)");
@@ -134,29 +134,31 @@ Result update()
     tof::Reading a = tof::get(tof::Id::Tof1);
     tof::Reading b = tof::get(tof::Id::Tof2);
     if (!a.ok && !b.ok) return fail("Both sensors not working");
+    if (!a.ok) s_down1 = true;
+    if (!b.ok) s_down2 = true;
 
     if (a.ok && a.raw_mm > 0 && a.raw_mm < MAX_VALID_MM) s_buf1[s_n1++] = a.raw_mm;
     if (b.ok && b.raw_mm > 0 && b.raw_mm < MAX_VALID_MM) s_buf2[s_n2++] = b.raw_mm;
     if (++s_slots % 25 == 0) ESP_LOGI(TAG, "  %d%%", progress_percent());
     if (s_slots < SAMPLES) return Result::Running;
 
-    // Decide each sensor's empty-cart baseline
-    auto decide = [](int* buf, int n, bool ok, const char* name, int& out) -> bool {
-        int pct = (n * 100) / SAMPLES;
-        if (ok && pct >= MIN_VALID_PCT) { out = median_of(buf, n); return true; }
-        if (!ok || pct <= MAX_NOTARGET_PCT) {
-            out = calibration::NO_TARGET;
-            ESP_LOGW(TAG, "%s sees nothing when empty: any object in range = occupied", name);
-            return true;
-        }
-        ESP_LOGE(TAG, "%s readings unstable (%d%% valid): adjust sensor/target", name, pct);
-        return false;
-    };
-
+    // Decide each sensor's empty-cart baseline (rule: logic/calibration_rule.h)
+    const logic::BaselineParams p{ SAMPLES, MIN_VALID_PCT, MAX_NOTARGET_PCT };
     int t1 = 0, t2 = 0;
-    bool ok1 = decide(s_buf1, s_n1, a.ok, "TOF1", t1);
-    bool ok2 = decide(s_buf2, s_n2, b.ok, "TOF2", t2);
-    if (!ok1 || !ok2) return fail("Unstable readings, check sensors");
+    logic::Baseline r1 = logic::decide_baseline(s_buf1, s_n1, s_down1, p, t1);
+    logic::Baseline r2 = logic::decide_baseline(s_buf2, s_n2, s_down2, p, t2);
+    if (r1 == logic::Baseline::SensorDown) return fail("TOF1 not working, check its cable");
+    if (r2 == logic::Baseline::SensorDown) return fail("TOF2 not working, check its cable");
+    if (r1 == logic::Baseline::Unstable || r2 == logic::Baseline::Unstable) {
+        ESP_LOGE(TAG, "Unstable: TOF1 %d, TOF2 %d valid of %d", s_n1, s_n2, SAMPLES);
+        return fail("Unstable readings, check sensors");
+    }
+    if (r1 == logic::Baseline::NoTarget) t1 = calibration::NO_TARGET;
+    if (r2 == logic::Baseline::NoTarget) t2 = calibration::NO_TARGET;
+    if (t1 == calibration::NO_TARGET)
+        ESP_LOGW(TAG, "TOF1 sees nothing when empty: any object in range = occupied");
+    if (t2 == calibration::NO_TARGET)
+        ESP_LOGW(TAG, "TOF2 sees nothing when empty: any object in range = occupied");
     if (t1 == calibration::NO_TARGET && t2 == calibration::NO_TARGET) {
         return fail("Neither sensor sees the cart", ": check sensor direction");
     }
@@ -165,16 +167,15 @@ Result update()
     float pitch = 0, roll = 0;
     motion::tilt(pitch, roll);
 
-    s_data.tof1_mm   = t1;
-    s_data.tof2_mm   = t2;
-    s_data.pitch_deg = pitch;
-    s_data.roll_deg  = roll;
-    s_data.valid     = true;
-    bool saved = save();
+    // Only a result that is in flash counts: otherwise the screen would
+    // say Done and the cart would be uncalibrated after the next reboot.
+    // On failure the previous calibration stays in use.
+    Data d = { t1, t2, pitch, roll, true };
+    if (!save(d)) return fail("Could not save, try again");
+    s_data = d;
 
     ESP_LOGI(TAG, "CALIBRATION COMPLETE: TOF1 %d mm, TOF2 %d mm (-1 = no target), "
-                  "pitch %.1f, roll %.1f%s",
-             t1, t2, pitch, roll, saved ? "" : " (NOT SAVED!)");
+                  "pitch %.1f, roll %.1f", t1, t2, pitch, roll);
     return Result::Done;
 }
 
@@ -202,7 +203,7 @@ void invalidate_for_tilt()
     ESP_LOGW(TAG, "Board tilt changed (pitch %.1f->%.1f, roll %.1f->%.1f): "
                   "recalibration required", s_data.pitch_deg, pitch, s_data.roll_deg, roll);
     s_data.valid = false;
-    save();
+    if (!save(s_data)) ESP_LOGW(TAG, "Invalid flag not saved: tilt check runs again at boot");
 }
 
 bool check_tilt()

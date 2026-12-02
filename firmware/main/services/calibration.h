@@ -8,9 +8,15 @@
  *           - Uses the MEDIAN of raw samples (ignores spikes);
  *             v1 used the mean of filtered values.
  *           - 75 sample slots (~5 s); v1 asked for 200 (~13 s).
- *           - A sensor that sees NOTHING when empty is recorded as
- *             NO_TARGET instead of failing (v1 required both to see
- *             a surface). A flickering sensor fails with its name.
+ *           - A WORKING sensor that sees NOTHING when empty is
+ *             recorded as NO_TARGET instead of failing (v1 required
+ *             both to see a surface). A sensor that stops responding
+ *             during calibration fails it (never NO_TARGET), unless it
+ *             already gave enough valid samples (then: their median).
+ *             A flickering sensor fails with its name.
+ *             Rule: logic/calibration_rule.h.
+ *           - Done is reported only after the result is in flash; a
+ *             failed save reports Failed and keeps the old calibration.
  *           - Tilt check at boot AND while running (app decides when:
  *             cart still, no task): board tilted more than
  *             TILT_TOLERANCE vs. calibration time = sensor mounting
