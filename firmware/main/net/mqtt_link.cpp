@@ -322,6 +322,15 @@ void update()
     uint32_t gen = cart_config::generation();
     if (gen != s_gen) {
         s_gen = gen;
+        // Queued events belong to the cart ID they happened under: a new
+        // ID must not report them. Broker/login changes keep the queue.
+        // (First provisioning: old ID "" -> events are this cart's: kept.)
+        const cart_config::Config next = cart_config::get();
+        if (s_cfg.cart_id[0] && strcmp(s_cfg.cart_id, next.cart_id) != 0 && s_q_count) {
+            ESP_LOGW(TAG, "Cart ID changed (%s -> %s): %d offline event(s) dropped",
+                     s_cfg.cart_id, next.cart_id[0] ? next.cart_id : "none", s_q_count);
+            s_q_head = s_q_count = 0;
+        }
         destroy_client();
         if (cart_config::provisioned()) create_client();
     }
