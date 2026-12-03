@@ -59,7 +59,8 @@ char s_url[256]   = "";
 // console) and update() (net task) run on different tasks, so the
 // "is a download running?" check and the change that follows must be
 // one step. While Downloading, only ota_task touches s_target/s_url.
-// Never call report() while holding s_lock (it takes the lock itself).
+// Never call report() while holding s_lock (it takes the lock itself);
+// under the lock use build_report() before it + store_report_locked().
 SemaphoreHandle_t s_lock = nullptr;
 
 int      s_retries = 0;                 // retries used for the current request
@@ -81,10 +82,15 @@ const char* running_version() { return esp_app_get_description()->version; }
 
 // Builds the .../ota/state JSON with cJSON: 'version' comes from MQTT
 // and may hold quotes or backslashes, so it must be escaped.
-void report(const char* state, const char* version, int progress, const char* reason, int retry = -1)
+// buf must be sizeof s_report. No lock needed (touches only buf).
+void build_report(char* buf, const char* state, const char* version, int progress,
+                  const char* reason, int retry = -1)
 {
     cJSON* o = cJSON_CreateObject();
-    if (!o) return;
+    if (!o) {
+        snprintf(buf, sizeof s_report, "{\"state\":\"%s\",\"fw\":\"%s\"}", state, running_version());
+        return;
+    }
     cJSON_AddStringToObject(o, "state", state);
     cJSON_AddStringToObject(o, "version", version ? version : "");
     cJSON_AddStringToObject(o, "fw", running_version());
@@ -94,16 +100,31 @@ void report(const char* state, const char* version, int progress, const char* re
         cJSON_AddNumberToObject(o, "retryInSec", RETRY_PAUSE_MS[retry - 1] / 1000);
     }
     if (reason && reason[0]) cJSON_AddStringToObject(o, "reason", reason);
-    char buf[sizeof s_report];                   // on the caller's stack: report() runs on several tasks
-    bool ok = cJSON_PrintPreallocated(o, buf, sizeof buf, false);
+    bool ok = cJSON_PrintPreallocated(o, buf, sizeof s_report, false);
     cJSON_Delete(o);
     if (!ok) {                                   // too long: keep the essentials
-        snprintf(buf, sizeof buf, "{\"state\":\"%s\",\"fw\":\"%s\",\"reason\":\"report too long\"}",
+        snprintf(buf, sizeof s_report, "{\"state\":\"%s\",\"fw\":\"%s\",\"reason\":\"report too long\"}",
                  state, running_version());       // both are ours: no escaping needed
     }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+}
+
+// Caller holds s_lock. A report that goes with a state change is stored
+// in the SAME lock hold as the change: whoever changes the state last
+// also reports last, so an older update can never overwrite the status
+// of a newer one (PR #39 review).
+void store_report_locked(const char* buf)
+{
     memcpy(s_report, buf, sizeof s_report);
     s_report_due = true;
+}
+
+// Reports that do not change the state (progress, refusals, boot checks)
+void report(const char* state, const char* version, int progress, const char* reason, int retry = -1)
+{
+    char buf[sizeof s_report];                   // on the caller's stack: report() runs on several tasks
+    build_report(buf, state, version, progress, reason, retry);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    store_report_locked(buf);
     xSemaphoreGive(s_lock);
 }
 
@@ -124,24 +145,29 @@ void release()
     ble_scan::inhibit(false);
 }
 
-// Both failure paths below hand the OTA over to request() the moment
-// they release s_lock: a new request may then overwrite s_target and
-// start a new download. So, in this order:
+// Both failure paths below run while the state is still Downloading, so
+// s_target and s_retries are stable until they change the state: request()
+// refuses everything while Downloading. The state change hands the OTA
+// over to request(), so, in this order:
 //   1. release()  : cart back to normal BEFORE a new download can start
 //                   (afterwards it would undo the new download's busy flag
 //                   and BLE pause)
-//   2. under the lock: copy what the report needs, change the state
-//   3. log + report from the copies, never from s_target
+//   2. build the report (s_target still stable)
+//   3. under the lock: change the state AND store the report, together.
+//      A newer request can only report after this, so its WAITING is
+//      never overwritten by this older FAILED/WAITING.
 void finish_failed(const char* reason)
 {
     release();
     char target[sizeof s_target];
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    memcpy(target, s_target, sizeof target);
-    s_state = ota::State::Failed;
-    xSemaphoreGive(s_lock);
+    memcpy(target, s_target, sizeof target);    // stable: still Downloading
     ESP_LOGE(TAG, "Update to %s FAILED: %s", target, reason);
-    report("FAILED", target, -1, reason);
+    char buf[sizeof s_report];
+    build_report(buf, "FAILED", target, -1, reason);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_state = ota::State::Failed;
+    store_report_locked(buf);
+    xSemaphoreGive(s_lock);
 }
 
 // Network trouble: try again later (up to MAX_RETRIES), then give up.
@@ -155,18 +181,20 @@ void failed_try_again(const char* reason)
     }
     release();                                   // cart usable while waiting
     char target[sizeof s_target];
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    memcpy(target, s_target, sizeof target);
-    s_retries++;
-    int retry = s_retries;
+    memcpy(target, s_target, sizeof target);    // stable: still Downloading
+    int retry = s_retries + 1;
     uint32_t wait_ms = RETRY_PAUSE_MS[retry - 1];
+    ESP_LOGW(TAG, "Update to %s: %s -> retry %d/%d in %lu s", target, reason,
+             retry, MAX_RETRIES, (unsigned long)(wait_ms / 1000));
+    char buf[sizeof s_report];
+    build_report(buf, "WAITING", target, -1, reason, retry);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_retries = retry;
     s_wait_ms = wait_ms;
     s_wait_since = clock_ms::now();
     s_state = ota::State::Waiting;
+    store_report_locked(buf);
     xSemaphoreGive(s_lock);
-    ESP_LOGW(TAG, "Update to %s: %s -> retry %d/%d in %lu s", target, reason,
-             retry, MAX_RETRIES, (unsigned long)(wait_ms / 1000));
-    report("WAITING", target, -1, reason, retry);
 }
 
 // Log the IPv4 address(es) a host name resolves to (diagnosis only)
@@ -308,9 +336,15 @@ void ota_task(void*)
 
     net_bus::set_ota_progress(100);
     nvs_target(s_target);
-    s_state = ota::State::Rebooting;
     ESP_LOGI(TAG, "Update to %s installed and signature OK: restarting", s_target);
-    report("REBOOTING", s_target, 100, nullptr);
+    {
+        char buf[sizeof s_report];
+        build_report(buf, "REBOOTING", s_target, 100, nullptr);
+        xSemaphoreTake(s_lock, portMAX_DELAY);  // state + its report together
+        s_state = ota::State::Rebooting;
+        store_report_locked(buf);
+        xSemaphoreGive(s_lock);
+    }
 
     // Clean goodbye: the REBOOTING report goes out, then the cart says
     // {"online":false,"reason":"update"} and disconnects properly (so the
@@ -374,7 +408,11 @@ bool request(const char* version, const char* url, char* why, size_t why_len)
     if (strncmp(url, ota_config::URL_PREFIX, strlen(ota_config::URL_PREFIX)) != 0)
         return refuse("url not allowed (only the PackCheck firmware releases)");
     // Check and take over in one step (see s_lock): update() cannot
-    // start a download between the check and the new target/URL.
+    // start a download between the check and the new target/URL, and the
+    // report is stored with the decision (see store_report_locked()).
+    char waiting[sizeof s_report], already_buf[sizeof s_report];
+    build_report(waiting, "WAITING", version, -1, nullptr);
+    build_report(already_buf, "ALREADY", version, -1, nullptr);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     State now = s_state;
     bool busy = now == State::Downloading || now == State::Rebooting;
@@ -386,17 +424,18 @@ bool request(const char* version, const char* url, char* why, size_t why_len)
         s_retries = 0;                          // a new request starts with a fresh set of retries
         s_wait_ms = 0;
         s_state = State::Waiting;
+        store_report_locked(waiting);
+    } else if (already) {
+        store_report_locked(already_buf);
     }
     xSemaphoreGive(s_lock);
     if (busy) return refuse("an update is already running");
     if (already) {
         snprintf(why, why_len, "already on %s", version);
         ESP_LOGI(TAG, "Already running %s: nothing to do", version);
-        report("ALREADY", version, -1, nullptr);
         return true;
     }
     ESP_LOGI(TAG, "Update to %s scheduled: starts when the cart is idle and parked", version);
-    report("WAITING", version, -1, nullptr);
     snprintf(why, why_len, "scheduled");
     return true;
 }
