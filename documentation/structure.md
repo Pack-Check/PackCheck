@@ -14,7 +14,7 @@ Pack Check/
 ├── .gitignore        ← Root Git ignore rules (OS, IDE, build artifacts, env secrets)
 ├── backend/          ← Spring Boot REST API (Java 17 / Maven)
 ├── documentation/    ← All project documentation (you are here)
-├── firmware/         ← ESP32 Arduino firmware (C++)
+├── firmware/         ← ESP32-S3 cart firmware (ESP-IDF v6.1, C++)
 ├── frontend/         ← Next.js 16 web dashboard (TypeScript)
 └── README.md         ← Root quick-start guide
 ```
@@ -116,46 +116,62 @@ backend/
 
 ---
 
-## `firmware/` — ESP32 Arduino Sketch
+## `firmware/` — ESP32-S3 Cart Firmware (ESP-IDF)
+
+Rewritten from the Arduino sketch in v0.15. Architecture and behaviour:
+[firmware.md](./firmware.md). MQTT contract: [mqtt-contract.md](./mqtt-contract.md).
 
 ```
 firmware/
-├── PackCheck.ino            ← Main sketch: setup() + loop() entry point
-├── Config.h                 ← All compile-time constants (pins, CART_ID, MQTT server, I2C addrs)
-│
-├── MQTTManager.cpp / .h     ← HiveMQ TLS connection, publish, subscribe (PubSubClient)
-├── NetworkManager.cpp / .h  ← WiFiManager captive portal, reconnect logic
-├── SecurityManager.cpp / .h ← HMAC-SHA256 message signing; NVS credential storage
-├── OTAManager.cpp / .h      ← ArduinoOTA over-the-air update handler
-│
-├── TOFSensor.cpp / .h       ← Dual VL53L0X Time-of-Flight occupancy detection
-├── MPUManager.cpp / .h      ← MPU6050 IMU — motion/tilt detection
-├── Occupancy.cpp / .h       ← Occupancy state machine (AVAILABLE / OCCUPIED)
-├── Motion.cpp / .h          ← Motion state (MOVING / STATIONARY)
-│
-├── DisplayManager.cpp / .h  ← High-level display state machine
-├── TFTDisplay.cpp / .h      ← ILI9341 TFT rendering (status, floor, task overlays)
-├── TFT_Setup.h              ← TFT_eSPI pin / driver configuration
-├── DGUS.cpp / .h            ← DWIN UART serial display protocol
-├── DisplayPowerManager.cpp / .h ← Display sleep/wake on inactivity
-├── TouchHandler.cpp / .h    ← Touch input events from TFT
-│
-├── TaskManager.cpp / .h     ← Receives MQTT task payload, drives task lifecycle
-├── FloorManager.cpp / .h    ← Receives floor update from backend
-├── ModeManager.cpp / .h     ← ACTIVE / MAINTENANCE mode switching
-├── BatteryManager.cpp / .h  ← Battery voltage ADC reading & level calculation
-├── SensorPowerManager.cpp / .h ← Controls power rails to sensors
-│
-├── Buttons.cpp / .h         ← Physical button debounce & event dispatch
-├── Buzzer.cpp / .h          ← Passive buzzer tone sequences
-├── Calibration.cpp / .h     ← TOF sensor calibration routines
-├── DummyData.cpp / .h       ← Stub data for offline/debug builds
-│
-└── PackCheck_Logo.h         ← Logo bitmap (322 KB, stored as PROGMEM byte array)
+├── CMakeLists.txt           ← Project file; PROJECT_VER = firmware version
+├── sdkconfig.defaults       ← All build settings (PSRAM, TLS, BLE, OTA signing, power management)
+├── partitions.csv           ← Two OTA slots, core dump, storage (16 MB flash)
+├── README.md                ← Build, provisioning, MQTT, OTA release steps
+├── tools/gen_fonts.py       ← Regenerates main/ui/fonts (rarely needed)
+├── keys/                    ← Signing key — local only, NEVER committed (gitignored)
+└── main/
+    ├── main.cpp             ← Startup order: storage, settings, power, heartbeat, BLE, tasks
+    ├── idf_component.yml    ← External components (MQTT client, cJSON)
+    ├── board/
+    │   └── board_pins.h     ← Every GPIO in one place
+    ├── core/
+    │   ├── app_task         ← Main loop (core 1): sensors, task flow, status, ACTIVE / IDLE
+    │   ├── power            ← Automatic light sleep, wake sources, pin hold
+    │   ├── heartbeat        ← Alive log with memory figures
+    │   ├── system_info      ← Boot banner, reset reason
+    │   └── clock.h          ← Millisecond time source
+    ├── drivers/             ← Hardware only, no business logic
+    │   ├── buttons          ← Debounced Pressed / Released / Click / LongPress
+    │   ├── buzzer           ← Non-blocking beep patterns
+    │   ├── i2c_bus          ← Shared I2C bus
+    │   ├── mpu6050          ← IMU, burst read, wake-on-motion
+    │   ├── vl53l0x          ← Time-of-flight sensor
+    │   ├── fuel_gauge       ← MAX1704x battery gauge
+    │   └── ili9341          ← 240x320 SPI TFT
+    ├── services/
+    │   ├── tof              ← Both distance sensors: filtering, no-target, sleep / wake
+    │   ├── occupancy        ← EMPTY / OCCUPIED with the 1.5 s rule
+    │   ├── motion           ← MOVING / STATIONARY, gyro offset learning
+    │   ├── calibration      ← Empty-cart distances + mounting tilt (flash)
+    │   ├── battery          ← Voltage, %, low / critical
+    │   ├── ble_scan         ← Passive NimBLE scan, iBeacon parsing
+    │   ├── beacons          ← Beacons registered by MAC
+    │   ├── floor_detect     ← Floor decision rule, threshold, scan on / off
+    │   └── floor_history    ← 48-event floor diary (flash)
+    ├── app/
+    │   └── task             ← Bellboy task state machine (pure logic)
+    ├── net/
+    │   ├── net_task         ← Network task (core 0)
+    │   ├── net_bus          ← The only link between app task and network task
+    │   ├── wifi, setup_portal ← Hotel Wi-Fi + setup hotspot and phone page
+    │   ├── mqtt_link        ← TLS MQTT, topics, offline queue, Last Will
+    │   ├── ota, ota_config.h ← Signed update download, retries, rollback; allowed URL prefix
+    │   └── cart_config, console ← Cart ID / broker login in flash; USB commands
+    └── ui/                  ← Pages, drawing, PSRAM frame buffer, fonts, logo (own task)
 ```
 
-**Flash instructions:** Open `PackCheck.ino` in Arduino IDE 2.x → select `ESP32S3 Dev Module` → flash.  
-**First-time credential provisioning:** Open Serial Monitor @ 115200 baud → type `PROVISION` within 5 seconds.
+**Build:** `cd firmware && idf.py build` (ESP-IDF v6.1.1, signing key required locally).
+**Provisioning:** USB console → `provision` (cart ID, broker, MQTT login).
 
 ---
 
@@ -263,6 +279,8 @@ documentation/
 ├── changelog.md     ← Full session-by-session change log
 ├── frontend.md      ← Master frontend reference: architecture, routes, auth, theme, state
 ├── components.md    ← Per-component technical spec (location, deps, purpose)
+├── firmware.md      ← Cart firmware architecture & device guide (v0.15)
+├── mqtt-contract.md ← MQTT topics and payloads between carts and backend
 ├── prd.txt          ← Plain-text Product Requirements Document v1.3
 └── prd.docx         ← Original locked PRD (Word format)
 ```

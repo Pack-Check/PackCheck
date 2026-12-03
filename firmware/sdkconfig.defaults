@@ -1,0 +1,90 @@
+# =========================================================
+# PackCheck - project settings (replaces menuconfig)
+# Board: ESP32-S3 N16R8 (16 MB flash, 8 MB octal PSRAM)
+# After changing this file:  idf.py fullclean  then rebuild
+# =========================================================
+
+# ---- Target ----
+CONFIG_IDF_TARGET="esp32s3"
+
+# ---- Flash: use the full 16 MB ----
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# ---- Partition table (two OTA slots, core dump, storage) ----
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# ---- PSRAM: 8 MB octal, embedded in the chip ----
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# ---- CPU ----
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+
+# ---- Task watchdog: reboot if a watched task hangs 10 s ----
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_TASK_WDT_PANIC=y
+
+# ---- OTA safety: roll back if new firmware never confirms itself ----
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# ---- Crash dumps saved to flash for later diagnosis ----
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# ---- Logging ----
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# ---- Wi-Fi / network (Step 9) ----
+# Wi-Fi and TCP/IP buffers may live in PSRAM: keeps internal RAM
+# free for TLS (MQTT) later.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Phones send long HTTP headers to the setup page (default 512 -> errors)
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+
+# ---- MQTT / TLS (Step 9b) ----
+# TLS buffers in PSRAM: keeps ~40 KB of internal RAM free (BLE needs it later)
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Certificate bundle (verifies the broker): common public CAs
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+
+# ---- Bluetooth LE: floor detection (Step 10) ----
+# NimBLE host, observer (scan) role only: smallest RAM footprint.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
+# NimBLE buffers in PSRAM (keeps internal RAM for Wi-Fi/TLS)
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# Legacy advertising (iBeacon and the IndieSemic tags use it)
+CONFIG_BT_NIMBLE_EXT_ADV=n
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# ---- OTA: only images signed with the team key are accepted (Step 11) ----
+# Software check (no eFuses burnt): an OTA image without a valid signature
+# from keys/packcheck_signing_key.pem is refused. Hardware Secure Boot and
+# flash encryption come with the production PCB.
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="keys/packcheck_signing_key.pem"
+
+# ---- Power management (Step 12): automatic light sleep when the cart is idle ----
+# The app holds a lock while ACTIVE; IDLE releases it and the CPU sleeps between
+# events (Wi-Fi + MQTT stay connected). See main/core/power.cpp.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
+CONFIG_PM_SLP_IRAM_OPT=y
+CONFIG_PM_RTOS_IDLE_OPT=y
+# BLE controller must sleep too, otherwise it blocks light sleep
+CONFIG_BT_CTRL_MODEM_SLEEP=y
+CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
+CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
