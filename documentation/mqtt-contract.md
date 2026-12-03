@@ -41,6 +41,7 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 ## Firmware updates (OTA)
 - Team only: broker ACL (only the team/backend account may publish `.../ota`) + images signed with the team's private key (cart refuses anything else). Link must start with `https://github.com/Pack-Check/packcheck-firmware/releases/download/`.
 - `ota/state` values: WAITING (until idle + parked), DOWNLOADING (0/25/50/75 %), REBOOTING, FAILED (+reason), ALREADY, then UPDATED or ROLLED_BACK after the restart.
+- While an update is active (WAITING / DOWNLOADING / REBOOTING), `ota/state` always shows that update: a second request that is refused (e.g. "an update is already running", bad URL) or would answer ALREADY is only logged on the cart, not published. A new valid request while WAITING replaces the waiting one (WAITING for the new version).
 - Network trouble is retried 3 times (after 30 s, 2 min, 5 min): state WAITING with `"retry":1..3,"retryInSec":30|120|300,"reason":"no answer from <host>"`. The cart works normally while waiting. After the 3rd retry: FAILED with `(after 3 retries)`. Wrong signature / wrong version / missing file (HTTP 4xx): FAILED at once.
 - Starts only when the cart has no task, is parked and not calibrating. Moving the cart during the download does not stop it. New tasks during an update are refused with `UPDATING`.
 - Restart: after REBOOTING the cart publishes `{"online":false,"reason":"update"}` and disconnects cleanly; it is back within ~15 s with `{"online":true}` and `ota/state` UPDATED.

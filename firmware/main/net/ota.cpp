@@ -118,7 +118,15 @@ void store_report_locked(const char* buf)
     s_report_due = true;
 }
 
-// Reports that do not change the state (progress, refusals, boot checks)
+// Caller holds s_lock. An update is "active" from the request until it
+// installs or fails: its WAITING/DOWNLOADING/REBOOTING is what ota/state shows.
+bool update_active_locked()
+{
+    return s_state == ota::State::Waiting || s_state == ota::State::Downloading ||
+           s_state == ota::State::Rebooting;
+}
+
+// Reports that do not change the state (progress, boot checks)
 void report(const char* state, const char* version, int progress, const char* reason, int retry = -1)
 {
     char buf[sizeof s_report];                   // on the caller's stack: report() runs on several tasks
@@ -397,10 +405,26 @@ void init()
 
 bool request(const char* version, const char* url, char* why, size_t why_len)
 {
+    // ota/state (retained) shows the update in progress. A request that
+    // is refused, or answered ALREADY, while an update is active must not
+    // replace that status, or the active update would look failed/done
+    // (PR #39 review). It is then only logged, and the caller still gets
+    // the reason (console prints it). The check and the store are one
+    // step under s_lock, like every other report.
+    auto publish_unless_active = [](const char* buf) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        bool active = update_active_locked();
+        if (!active) store_report_locked(buf);
+        xSemaphoreGive(s_lock);
+        return !active;
+    };
     auto refuse = [&](const char* r) {
         snprintf(why, why_len, "%s", r);
-        ESP_LOGW(TAG, "Update request refused: %s", r);
-        report("FAILED", version ? version : "", -1, r);
+        char buf[sizeof s_report];
+        build_report(buf, "FAILED", version ? version : "", -1, r);
+        bool published = publish_unless_active(buf);
+        ESP_LOGW(TAG, "Update request refused: %s%s", r,
+                 published ? "" : " (not published: an update is active)");
         return false;
     };
     if (!version || !version[0] || strlen(version) >= sizeof s_target) return refuse("bad version");
@@ -417,6 +441,7 @@ bool request(const char* version, const char* url, char* why, size_t why_len)
     State now = s_state;
     bool busy = now == State::Downloading || now == State::Rebooting;
     bool already = !busy && strcmp(version, running_version()) == 0;
+    bool active = update_active_locked();     // e.g. Waiting for another version
     if (!busy && !already) {
         snprintf(s_target, sizeof s_target, "%s", version);
         snprintf(s_url, sizeof s_url, "%s", url);
@@ -425,14 +450,15 @@ bool request(const char* version, const char* url, char* why, size_t why_len)
         s_wait_ms = 0;
         s_state = State::Waiting;
         store_report_locked(waiting);
-    } else if (already) {
+    } else if (already && !active) {
         store_report_locked(already_buf);
     }
     xSemaphoreGive(s_lock);
-    if (busy) return refuse("an update is already running");
+    if (busy) return refuse("an update is already running");   // logged only (active)
     if (already) {
         snprintf(why, why_len, "already on %s", version);
-        ESP_LOGI(TAG, "Already running %s: nothing to do", version);
+        ESP_LOGI(TAG, "Already running %s: nothing to do%s", version,
+                 active ? " (not published: an update is active)" : "");
         return true;
     }
     ESP_LOGI(TAG, "Update to %s scheduled: starts when the cart is idle and parked", version);
