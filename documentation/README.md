@@ -51,6 +51,22 @@ All routing information — route inventory, access rules, auth-redirect behavio
 
 ---
 
+### 🔌 [`firmware.md`](firmware.md)
+**Cart firmware architecture & device guide (ESP-IDF v0.15).**
+
+Feature comparison with the old Arduino firmware, task and module architecture, how a task flows on the cart, power management, connectivity, signed OTA updates, provisioning, test status and known limitations.
+
+> Read this before touching `firmware/`.
+
+---
+
+### 📡 [`mqtt-contract.md`](mqtt-contract.md)
+**MQTT contract between carts and backend.**
+
+Topics, payloads, retain rules, when the cart sends status, OTA states and the backend checklist.
+
+---
+
 ### 🏗️ [`structure.md`](structure.md)
 **File system and directory architecture specification.**
 
@@ -84,5 +100,7 @@ The locked, formatted source of the PRD. Open in Microsoft Word or Google Docs t
 | Understand the frontend codebase | [`frontend.md`](frontend.md) |
 | Find routes & page behavior | [`frontend.md`](frontend.md) §4–6 |
 | Find a specific component | [`components.md`](components.md) |
+| Understand the cart firmware | [`firmware.md`](firmware.md) |
+| Integrate with a cart over MQTT | [`mqtt-contract.md`](mqtt-contract.md) |
 | Find where a file lives | [`structure.md`](structure.md) |
 | See what changed recently | [`changelog.md`](changelog.md) |

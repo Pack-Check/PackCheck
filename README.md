@@ -11,7 +11,7 @@ Pack Check/
 ├── .gitignore       ← Root Git ignore rules
 ├── backend/         ← Spring Boot REST API (Java 17 / Maven)
 ├── documentation/   ← Product requirements, specs, changelog, and architecture docs
-├── firmware/        ← ESP32 Arduino sketch (C++)
+├── firmware/        ← ESP32-S3 cart firmware (ESP-IDF v6.1, C++)
 ├── frontend/        ← Next.js 16 web dashboard (TypeScript)
 └── README.md
 ```
@@ -43,9 +43,9 @@ Create a `.env` file or set these environment variables before running:
 | `DB_PASSWORD` | `secret` | DB password |
 | `JWT_SECRET` | `<64-char hex>` | JWT signing key |
 | `JWT_EXPIRATION` | `86400000` | Token TTL (ms) — default 24 h |
-| `MQTT_BROKER` | `d6e2ff4a97ca...hivemq.cloud` | HiveMQ broker hostname |
-| `MQTT_USERNAME` | `packCheck` | MQTT user |
-| `MQTT_PASSWORD` | `PackCheck-26` | MQTT password |
+| `MQTT_BROKER` | `<broker-host>` | MQTT broker hostname (EMQX) |
+| `MQTT_USERNAME` | `<backend-user>` | MQTT user |
+| `MQTT_PASSWORD` | `<secret>` | MQTT password |
 | `GOOGLE_CLIENT_ID` | `...apps.googleusercontent.com` | OAuth2 Google client ID |
 | `GOOGLE_CLIENT_SECRET` | `GOCSPX-...` | OAuth2 Google client secret |
 | `FIREBASE_DATABASE_URL` | `https://packcheck-3268f-default-rtdb...` | Firebase RTDB URL |
@@ -93,38 +93,34 @@ Dashboard opens at **http://localhost:3000**
 
 ---
 
-### 3 — Firmware (ESP32)
+### 3 — Firmware (ESP32-S3 cart)
 
-**Prerequisites:** Arduino IDE 2.x with ESP32 board support
+ESP-IDF rewrite of the original Arduino sketch (v0.15). Full guide:
+[`documentation/firmware.md`](documentation/firmware.md); MQTT contract:
+[`documentation/mqtt-contract.md`](documentation/mqtt-contract.md).
 
-**Required libraries** (install via Library Manager):
-- `PubSubClient` — MQTT
-- `ArduinoJson` — JSON
-- `WiFiManager` — captive-portal Wi-Fi setup
-- `VL53L0X` — Time-of-Flight sensors
-- `Adafruit_MPU6050` + `Adafruit_Sensor`
-- `TFT_eSPI` — TFT display
+**Prerequisites:** ESP-IDF **v6.1.1**, ESP32-S3 N16R8 (16 MB flash, 8 MB PSRAM),
+the team's firmware signing key at `firmware/keys/packcheck_signing_key.pem`
+(never committed; ask the firmware owner).
 
-**Steps:**
-
-1. Open [`firmware/PackCheck.ino`](firmware/PackCheck.ino) in Arduino IDE
-2. Configure [`firmware/Config.h`](firmware/Config.h) if needed (CART_ID, MQTT_SERVER, pin assignments, etc.)
-3. Select **Board:** `ESP32S3 Dev Module` (or your specific variant)
-4. Flash the firmware
-
-**First-time MQTT credential provisioning:**
-
-After flashing, open Serial Monitor at `115200 baud`. Within the 5-second provisioning window, type:
-
-```
-PROVISION
+```powershell
+cd firmware
+idf.py build
+idf.py -p COMx flash monitor
 ```
 
-Then enter MQTT username, password, and HMAC key when prompted. Credentials are stored in NVS and persist across reboots.
+After editing `sdkconfig.defaults`, delete `sdkconfig` once so the new values apply.
 
-**Wi-Fi setup:**
+**Provisioning (USB only, once per cart):** in the monitor type `provision` and
+enter cart ID, broker host/port and the cart's MQTT login (stored in flash,
+survives updates). `show` prints the settings with the password hidden.
 
-Hold **GPIO 17** (WIFI_SETUP_BUTTON) during boot to launch the `PackCheck-Setup` captive portal AP.
+**Wi-Fi setup:** hold **WIFI_SETUP** while powering on; the cart opens a
+`PackCheck-xxxx` hotspot and shows its password on screen. Pick the hotel
+network on a phone.
+
+**Updates:** signed over-the-air updates via MQTT + GitHub Releases
+(team only). See [`documentation/firmware.md`](documentation/firmware.md#firmware-updates-ota).
 
 ---
 
@@ -132,9 +128,9 @@ Hold **GPIO 17** (WIFI_SETUP_BUTTON) during boot to launch the `PackCheck-Setup`
 
 ```
 ┌──────────┐   MQTT (TLS 8883)    ┌───────────────┐   REST/WS   ┌──────────┐
-│  ESP32   │ ──────────────────►  │  HiveMQ Cloud │ ──────────► │ Backend  │
+│  ESP32   │ ──────────────────►  │  EMQX Cloud   │ ──────────► │ Backend  │
 │  Cart    │ ◄──────────────────  │  (broker)     │             │  :8080   │
-└──────────┘  task / floor / mode └───────────────┘             └─────┬────┘
+└──────────┘  task / mode / ota   └───────────────┘             └─────┬────┘
                                                                       │ REST / WebSocket
                                                                 ┌─────▼─────┐
                                                                 │ Frontend  │
@@ -151,12 +147,20 @@ Hold **GPIO 17** (WIFI_SETUP_BUTTON) during boot to launch the `PackCheck-Setup`
 
 ## MQTT Topics
 
-| Topic | Direction | Payload |
-|---|---|---|
-| `packcheck/v1/cart/{id}/status` | Cart → Backend | JSON: taskStatus, occupancy, motion, battery, bssids[] |
-| `packcheck/v1/cart/{id}/task` | Backend → Cart | JSON: requestedFloor, requestedRoom, taskType |
-| `packcheck/v1/cart/{id}/floor` | Backend → Cart | JSON: floor |
-| `packcheck/v1/cart/{id}/mode` | Backend → Cart | JSON: mode (ACTIVE / MAINTENANCE) |
+All topics are `packcheck/v1/cart/{id}/...`, QoS 1. Full contract with payloads:
+[`documentation/mqtt-contract.md`](documentation/mqtt-contract.md).
+
+| Topic | Direction | Retain | Payload |
+|---|---|---|---|
+| `.../task` | Backend → Cart | never | `requestedFloor, requestedRoom, taskType, taskId` or `{action:"cancel", taskId}` |
+| `.../mode` | Backend → Cart | yes | `mode` (ACTIVE / MAINTENANCE) |
+| `.../status` | Cart → Backend | no | `taskStatus, taskId, occupancy, motion, floor, battery, fault` (sent only on change) |
+| `.../online` | Cart / broker → Backend | yes | `online` true/false, `reason:"update"` before an update restart |
+| `.../ota` | Team only → Cart | allowed | `version, url` of a signed release |
+| `.../ota/state` | Cart → Team | yes | update progress and result |
+
+Since firmware v0.15 the cart detects its floor itself (BLE beacons) and sends
+`floor` in `status`; it no longer sends `bssids[]` and does not use `.../floor`.
 
 ---
 
@@ -199,13 +203,13 @@ cd backend
 ./mvnw test
 ```
 
-The GitHub Actions CI workflow runs these checks and compiles the ESP32-S3
-firmware on pushes to `main`. On pull requests, the frontend, backend, and
+The GitHub Actions CI workflow runs these checks and builds the ESP32-S3
+firmware with ESP-IDF v6.1.1 on pushes to `main`. On pull requests, the frontend, backend, and
 firmware checks run without waiting for review, while the aggregate `All CI
 checks` job remains failed until at least one designated reviewer other than
-the PR author approves the latest commit. Firmware is compile-checked because
-the repository does not currently include hardware-independent firmware unit
-tests.
+the PR author approves the latest commit. Firmware is build-checked (with a
+throwaway CI signing key; the image is not published) because the repository
+does not currently include hardware-independent firmware unit tests.
 
 ---
 
@@ -225,5 +229,5 @@ docker run -p 8080:8080 --env-file .env packcheck-backend
 |---|---|
 | `frontend/.env.local` | Local dev overrides (gitignored) |
 | [`frontend/.env.example`](frontend/.env.example) | Template — copy to `.env.local` |
-| [`firmware/Config.h`](firmware/Config.h) | Compile-time ESP32 constants (pins, MQTT server, CART_ID) |
+| [`firmware/sdkconfig.defaults`](firmware/sdkconfig.defaults) | ESP-IDF build settings; cart ID and MQTT login are provisioned over USB, not compiled in |
 | `backend` env vars | Runtime secrets via environment (see table above) |

@@ -1,0 +1,10 @@
+## =========================================================
+## External components (ESP-IDF v6 moved these out of the core).
+## Downloaded automatically by the first build (needs internet
+## once), then cached in managed_components/ (do not commit that
+## folder; dependencies.lock pins the exact versions -> commit it).
+## =========================================================
+dependencies:
+  idf: ">=6.0"
+  espressif/mqtt: "^1.1.0"     # MQTT client (TLS, QoS 1)
+  espressif/cjson: "^1.7.19"   # JSON for MQTT messages
