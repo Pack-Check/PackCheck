@@ -72,7 +72,7 @@ describe("Assign Cart — no hard-coded fallback", () => {
     const taskService = read(
       path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "service", "TaskService.java")
     );
-    expect(taskService).toMatch(/findByCartIdAndHotelHotelId/);
+    expect(taskService).toMatch(/findByCanonicalCartIdAndHotelHotelId/);
     expect(taskService).toMatch(/orElseThrow/);
     expect(taskService).toMatch(/Cart not found for this hotel\./);
   });

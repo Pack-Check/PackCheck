@@ -12,11 +12,6 @@ public interface CartRepository
 
     List<Cart> findByHotelHotelId(Long hotelId);
 
-    Optional<Cart> findByCartIdAndHotelHotelId(
-            String cartId,
-            Long hotelId
-    );
-
     Optional<Cart> findByCanonicalCartIdAndHotelHotelId(
             String canonicalCartId,
             Long hotelId

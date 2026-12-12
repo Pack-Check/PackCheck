@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Locale;
+
 @Service
 @RequiredArgsConstructor
 public class TaskService {
@@ -29,10 +31,11 @@ public class TaskService {
         }
 
         Long hotelId = hotel.getHotelId();
+        String canonicalCartId = request.getCartId().trim().toUpperCase(Locale.ROOT);
 
         Cart cart = cartRepository
-                .findByCartIdAndHotelHotelId(
-                        request.getCartId(),
+                .findByCanonicalCartIdAndHotelHotelId(
+                        canonicalCartId,
                         hotelId
                 )
                 .orElseThrow(() ->
