@@ -10,6 +10,7 @@ public class MqttConfig {
     private String username;
     private String password;
     private String clientId;
+    private boolean legacyTopicsEnabled = false;
 
     private Topics topics = new Topics();
 
@@ -51,6 +52,14 @@ public class MqttConfig {
 
     public void setClientId(String clientId) {
         this.clientId = clientId;
+    }
+
+    public boolean isLegacyTopicsEnabled() {
+        return legacyTopicsEnabled;
+    }
+
+    public void setLegacyTopicsEnabled(boolean legacyTopicsEnabled) {
+        this.legacyTopicsEnabled = legacyTopicsEnabled;
     }
 
     public Topics getTopics() {

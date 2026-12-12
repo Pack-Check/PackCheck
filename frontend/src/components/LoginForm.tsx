@@ -54,6 +54,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
     // Verify based on role
     let verifiedName = "";
     let verifiedHotelName = "";
+    let verifiedHotelId: number | undefined;
     let verificationError = "";
 
     if (role === "admin") {
@@ -71,12 +72,22 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           const data = await response.json();
           verifiedName = data.userName;
           localStorage.setItem("pack_check_token", data.token);
-          if (data.hotelName) {
-            verifiedHotelName = data.hotelName;
-            localStorage.setItem("pack_check_hotel_name", data.hotelName);
+          const parsedHotelId = typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : undefined;
+          if (parsedHotelId !== undefined) {
+            verifiedHotelId = parsedHotelId;
+            localStorage.setItem("pack_check_hotel_id", String(parsedHotelId));
+          }
+          if (data.hotelName || parsedHotelId !== undefined) {
+            verifiedHotelName = data.hotelName || "";
+            if (data.hotelName) {
+              localStorage.setItem("pack_check_hotel_name", data.hotelName);
+            }
             updateHotelConfig({ 
               ...hotelConfig, 
-              hotelName: data.hotelName,
+              ...(parsedHotelId !== undefined ? { hotelId: parsedHotelId } : {}),
+              ...(data.hotelName ? { hotelName: data.hotelName } : {}),
               setupCompleted: true,
               isConfigured: true
             });
@@ -113,12 +124,22 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           const data = await response.json();
           verifiedName = data.userName || "Bellboy Head";
           localStorage.setItem("pack_check_token", data.token);
-          if (data.hotelName) {
-            verifiedHotelName = data.hotelName;
-            localStorage.setItem("pack_check_hotel_name", data.hotelName);
+          const parsedHotelId = typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : undefined;
+          if (parsedHotelId !== undefined) {
+            verifiedHotelId = parsedHotelId;
+            localStorage.setItem("pack_check_hotel_id", String(parsedHotelId));
+          }
+          if (data.hotelName || parsedHotelId !== undefined) {
+            verifiedHotelName = data.hotelName || "";
+            if (data.hotelName) {
+              localStorage.setItem("pack_check_hotel_name", data.hotelName);
+            }
             updateHotelConfig({ 
               ...hotelConfig, 
-              hotelName: data.hotelName,
+              ...(parsedHotelId !== undefined ? { hotelId: parsedHotelId } : {}),
+              ...(data.hotelName ? { hotelName: data.hotelName } : {}),
               setupCompleted: true,
               isConfigured: true
             });
@@ -178,7 +199,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
       className: "lux-toast-success",
     });
 
-    login(emailOrId.trim().toUpperCase(), verifiedName, role, verifiedHotelName);
+    login(emailOrId.trim().toUpperCase(), verifiedName, role, verifiedHotelName, verifiedHotelId);
     onSuccess();
   };
 

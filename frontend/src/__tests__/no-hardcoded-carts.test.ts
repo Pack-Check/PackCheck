@@ -77,7 +77,7 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(taskService).toMatch(/Cart not found for this hotel\./);
   });
 
-  it("Firebase cart discovery admits only backend-registered carts", () => {
+  it("Firebase cart discovery admits only hotel-scoped backend-registered carts", () => {
     expect(authContext).toMatch(/let registeredCarts:/);
     expect(authContext).toMatch(/if \(!registeredIds\.has\(norm\)\) return;/);
     expect(authContext).toMatch(/let latestCartStatusSnapshot: Record<string, unknown> = \{\}/);
@@ -87,6 +87,7 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(authContext).toMatch(/signal: abortController\.signal/);
     expect(authContext).toMatch(/activeSession = false/);
     expect(authContext).toMatch(/const normalizeCartId = \(value\?: string\) =>\s*\(value \|\| ""\)\.trim\(\)\.toUpperCase\(\)/);
+    expect(authContext).toMatch(/getCartStatusRootPath\(/);
     expect(authContext).not.toMatch(/updated\.push\(\{\s*id: cartId/);
   });
 
@@ -100,7 +101,7 @@ describe("Assign Cart — no hard-coded fallback", () => {
     expect(workspace).not.toMatch(/replace\(\/\[\^a-zA-Z0-9\]\/g, ""\)\.toLowerCase\(\)/);
   });
 
-  it("cart registration uses a globally unique cart ID", () => {
+  it("cart registration scopes uniqueness by (hotel_id, canonical_cart_id) rather than global cart ID", () => {
     const cartEntity = read(
       path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "entity", "Cart.java")
     );
@@ -111,10 +112,13 @@ describe("Assign Cart — no hard-coded fallback", () => {
       path.join(ROOT, "..", "backend", "src", "main", "java", "com", "hotel", "packcheck", "service", "CartService.java")
     );
 
-    expect(cartEntity).toMatch(/name = "uk_canonical_cart_id"/);
-    expect(cartEntity).toMatch(/canonicalCartId/);
-    expect(cartRepository).toMatch(/existsByCanonicalCartId/);
-    expect(cartRepository).toMatch(/findByCanonicalCartId/);
-    expect(cartService).toMatch(/existsByCanonicalCartId/);
+    expect(cartEntity).toMatch(/name = "uk_cart_hotel"/);
+    expect(cartEntity).toMatch(/columnNames = \{"hotel_id", "canonical_cart_id"\}/);
+    expect(cartEntity).not.toMatch(/name = "uk_canonical_cart_id"/);
+    expect(cartRepository).toMatch(/existsByCanonicalCartIdAndHotelHotelId/);
+    expect(cartRepository).toMatch(/findByCanonicalCartIdAndHotelHotelId/);
+    expect(cartRepository).not.toMatch(/existsByCanonicalCartId\(/);
+    expect(cartRepository).not.toMatch(/findByCanonicalCartId\(/);
+    expect(cartService).toMatch(/existsByCanonicalCartIdAndHotelHotelId/);
   });
 });

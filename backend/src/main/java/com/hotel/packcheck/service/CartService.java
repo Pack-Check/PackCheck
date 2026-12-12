@@ -27,13 +27,19 @@ public class CartService {
     @Transactional
     public CartResponse addCart(String cartId, Hotel hotel) {
 
-        String canonicalCartId = canonicalizeCartId(cartId);
-        String normalizedCartId = cartId.trim();
+        if (hotel == null || hotel.getHotelId() == null || hotel.getHotelId() <= 0) {
+            throw new IllegalArgumentException("Hotel must not be null.");
+        }
 
-        if (cartRepository.existsByCanonicalCartId(canonicalCartId)) {
+        String normalizedCartId = normalizeAndValidateNewCartId(cartId);
+        String canonicalCartId = canonicalizeCartId(normalizedCartId);
+
+        if (cartRepository.existsByCanonicalCartIdAndHotelHotelId(
+                canonicalCartId,
+                hotel.getHotelId())) {
 
             throw new IllegalArgumentException(
-                    "Cart is already registered to another hotel or this hotel."
+                    "Cart is already registered with this hotel."
             );
         }
 
@@ -49,9 +55,9 @@ public class CartService {
         } catch (DataIntegrityViolationException exception) {
             for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
                 if (cause instanceof ConstraintViolationException constraint
-                        && "uk_canonical_cart_id".equals(constraint.getConstraintName())) {
+                        && "uk_cart_hotel".equals(constraint.getConstraintName())) {
                     throw new IllegalArgumentException(
-                            "Cart is already registered to another hotel or this hotel.",
+                            "Cart is already registered with this hotel.",
                             exception
                     );
                 }
@@ -81,6 +87,9 @@ public class CartService {
     }
     @Transactional
     public void removeCart(String cartId, Long hotelId) {
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException("Hotel ID must be a positive number.");
+        }
 
         Cart cart = cartRepository
                 .findByCanonicalCartIdAndHotelHotelId(
@@ -119,6 +128,12 @@ public class CartService {
             String cartId,
             Long hotelId,
             CartMode mode) {
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException("Hotel ID must be a positive number.");
+        }
+        if (mode == null) {
+            throw new IllegalArgumentException("Cart mode must not be null.");
+        }
 
         Cart cart = cartRepository
                 .findByCanonicalCartIdAndHotelHotelId(
@@ -130,15 +145,41 @@ public class CartService {
                                 "Cart not found for this hotel."
                         ));
 
+        if (cart.getHotel() != null
+                && cart.getHotel().getHotelId() != null
+                && !hotelId.equals(cart.getHotel().getHotelId())) {
+            throw new IllegalArgumentException("Cart not found for this hotel.");
+        }
+
         cart.setMode(mode);
 
         cartRepository.save(cart);
 
         mqttService.publishModeUpdate(
+                hotelId,
                 cart.getCartId(),
                 mode
         );
 
+    }
+
+    private String normalizeAndValidateNewCartId(String cartId) {
+        if (cartId == null || cartId.isBlank()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+
+        String trimmed = cartId.trim();
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (Character.isWhitespace(ch) || Character.isISOControl(ch)
+                    || ch == '/' || ch == '+' || ch == '#'
+                    || ch == '.' || ch == '$' || ch == '[' || ch == ']') {
+                throw new IllegalArgumentException(
+                        "Cart ID contains invalid characters."
+                );
+            }
+        }
+        return trimmed;
     }
 
     private String canonicalizeCartId(String cartId) {

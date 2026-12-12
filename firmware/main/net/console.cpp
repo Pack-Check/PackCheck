@@ -110,8 +110,8 @@ bool any(const char*) { return true; }
 void cmd_help()
 {
     printf("\nCommands:\n"
-           "  show                     cart ID, broker, firmware, Wi-Fi, MQTT, floor\n"
-           "  provision                set cart ID, broker host/port, MQTT login\n"
+           "  show                     hotel/cart ID, broker, firmware, Wi-Fi, MQTT, floor\n"
+           "  provision                set hotel ID, cart ID, broker host/port, MQTT login\n"
            "  clear                    erase the provisioning\n"
            "  beacon scan              list BLE devices heard for 10 s (copy MACs)\n"
            "  beacon list              beacons registered by MAC\n"
@@ -131,6 +131,7 @@ void cmd_show()
     cart_config::Config c = cart_config::get();
     printf("\n--- PackCheck ---\n");
     printf("  Firmware : %s\n", esp_app_get_description()->version);
+    printf("  Hotel ID : %s\n", c.hotel_id[0] ? c.hotel_id : "(not set - legacy topics)");
     printf("  Cart ID  : %s\n", c.cart_id[0] ? c.cart_id : "(not set)");
     printf("  Broker   : %s:%u\n", c.host[0] ? c.host : "(not set)", c.port);
     printf("  Username : %s\n", c.user[0] ? c.user : "(not set)");
@@ -374,7 +375,9 @@ void cmd_provision()
 
     char cur_port[8], port[8];
     snprintf(cur_port, sizeof cur_port, "%u", cur.port ? cur.port : cart_config::DEFAULT_PORT);
-    bool ok = ask("Cart ID (letters, digits, - _)", cur.cart_id, c.cart_id, sizeof c.cart_id,
+    bool ok = ask("Hotel ID (numeric ID > 0)", cur.hotel_id, c.hotel_id, sizeof c.hotel_id,
+                  false, cart_config::valid_hotel_id)
+           && ask("Cart ID (letters, digits, - _)", cur.cart_id, c.cart_id, sizeof c.cart_id,
                   false, cart_config::valid_cart_id)
            && ask("Broker host", cur.host, c.host, sizeof c.host, false, cart_config::valid_host)
            && ask("Broker port", cur_port, port, sizeof port, false, valid_port)
@@ -383,8 +386,8 @@ void cmd_provision()
     if (!ok) { printf("Cancelled, nothing changed.\n"); mute(false); return; }
     c.port = (uint16_t)atoi(port);
 
-    printf("\n  Cart ID  : %s\n  Broker   : %s:%u\n  Username : %s\n  Password : %s\n",
-           c.cart_id, c.host, c.port, c.user, c.pass[0] ? "(set)" : "(empty)");
+    printf("\n  Hotel ID : %s\n  Cart ID  : %s\n  Broker   : %s:%u\n  Username : %s\n  Password : %s\n",
+           c.hotel_id, c.cart_id, c.host, c.port, c.user, c.pass[0] ? "(set)" : "(empty)");
     printf("Save? (yes/no): ");
     fflush(stdout);
     char yn[8];
@@ -396,7 +399,7 @@ void cmd_provision()
     if (cart_config::save(c)) printf("Saved. Connecting to the broker...\n\n");
     else                      printf("SAVE FAILED (see log).\n\n");
     mute(false);
-    ESP_LOGI(TAG, "Provisioning updated: cart \"%s\"", c.cart_id);
+    ESP_LOGI(TAG, "Provisioning updated: hotel %s, cart \"%s\"", c.hotel_id, c.cart_id);
 }
 
 void cmd_clear()

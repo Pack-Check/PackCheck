@@ -13,8 +13,8 @@ import java.util.Locale;
         name = "carts",
         uniqueConstraints = {
                 @UniqueConstraint(
-                        name = "uk_canonical_cart_id",
-                        columnNames = {"canonical_cart_id"}
+                        name = "uk_cart_hotel",
+                        columnNames = {"hotel_id", "canonical_cart_id"}
                 )
         }
 )

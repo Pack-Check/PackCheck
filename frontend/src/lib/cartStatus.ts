@@ -1,0 +1,102 @@
+export interface RegisteredCartRecord {
+  cartId: string;
+  mode?: string;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Parses a positive numeric hotel ID (matching backend Long IDs),
+ * returning undefined for empty, zero, negative, non-integer, or wildcard values.
+ */
+export function parsePositiveHotelId(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value > 0 ? value : undefined;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^[1-9][0-9]*$/.test(trimmed)) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Validates and trims a cart ID before embedding into a Firebase RTDB path segment.
+ */
+export function sanitizeRtdbCartId(cartId: string): string | null {
+  const trimmed = (cartId || "").trim();
+  if (!trimmed) return null;
+  if (/[\.\#\$\[\]\/\s]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Returns the hotel-namespaced Firebase RTDB collection path `cartStatus/{hotelId}`.
+ */
+export function getCartStatusRootPath(hotelId: unknown): string | null {
+  const parsed = parsePositiveHotelId(hotelId);
+  return parsed ? `cartStatus/${parsed}` : null;
+}
+
+/**
+ * Returns the hotel-namespaced Firebase RTDB cart status path `cartStatus/{hotelId}/{cartId}`.
+ */
+export function getCartStatusPath(hotelId: unknown, cartId: string): string | null {
+  const rootPath = getCartStatusRootPath(hotelId);
+  const safeCartId = sanitizeRtdbCartId(cartId);
+  if (!rootPath || !safeCartId) return null;
+  return `${rootPath}/${safeCartId}`;
+}
+
+/**
+ * Legacy un-namespaced Firebase RTDB cart path (only used when legacy fallback is opted in).
+ */
+export function getLegacyCartStatusPath(cartId: string): string | null {
+  const safeCartId = sanitizeRtdbCartId(cartId);
+  return safeCartId ? `cartStatus/${safeCartId}` : null;
+}
+
+/**
+ * Extracts live cart statuses from a hotel-scoped RTDB snapshot, filtering strictly to
+ * registered carts for that hotel and rejecting any mismatched hotelId entries.
+ */
+export function extractHotelCartStatuses(
+  snapshotData: unknown,
+  registeredCarts: RegisteredCartRecord[],
+  expectedHotelId?: number
+): {
+  liveStatusByCart: Map<string, Record<string, unknown>>;
+  idleCartNorms: Set<string>;
+} {
+  const liveStatusByCart = new Map<string, Record<string, unknown>>();
+  const idleCartNorms = new Set<string>();
+
+  if (!isRecord(snapshotData) || registeredCarts.length === 0) {
+    return { liveStatusByCart, idleCartNorms };
+  }
+
+  const normalizeCartId = (value?: string) => (value || "").trim().toUpperCase();
+  const registeredIds = new Set(registeredCarts.map((cart) => normalizeCartId(cart.cartId)));
+
+  Object.entries(snapshotData).forEach(([cartKey, rawVal]) => {
+    if (!isRecord(rawVal)) return;
+    if (expectedHotelId !== undefined && rawVal.hotelId !== undefined && rawVal.hotelId !== null) {
+      if (parsePositiveHotelId(rawVal.hotelId) !== expectedHotelId) return;
+    }
+
+    const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
+    const norm = normalizeCartId(cartId);
+    if (!registeredIds.has(norm)) return;
+
+    liveStatusByCart.set(norm, rawVal);
+    if (rawVal.taskStatus === "IDLE") {
+      idleCartNorms.add(norm);
+    }
+  });
+
+  return { liveStatusByCart, idleCartNorms };
+}

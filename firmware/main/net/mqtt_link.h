@@ -4,21 +4,23 @@
  *           - TLS with the broker certificate VERIFIED against the
  *             certificate bundle in ESP-IDF (v1: setInsecure(), any
  *             server was trusted).
- *           - Broker, cart ID and login come from cart_config
+ *           - Broker, hotel ID, cart ID and login come from cart_config
  *             (USB provisioning). Changing them reconnects at once.
- *           - Subscribes  packcheck/v1/cart/<id>/task  and  /mode
+ *           - Subscribes  packcheck/v1/hotel/<hotelId>/cart/<id>/task  and  /mode
  *             -> parsed into net_bus::Command for the app task.
- *           - Publishes   packcheck/v1/cart/<id>/status  when the app
+ *           - Publishes   packcheck/v1/hotel/<hotelId>/cart/<id>/status  when the app
  *             reports a change (no periodic status: the MQTT
  *             keep-alive ping proves the cart is alive). The first
  *             status after every connect also carries "fw", "rssi"
  *             and "up" (seconds since boot: a reboot lost any task).
- *           - Online state on  packcheck/v1/cart/<id>/online  (retained):
+ *           - Online state on  packcheck/v1/hotel/<hotelId>/cart/<id>/online  (retained):
  *             {"online":true} on connect, {"online":false} published by
  *             the BROKER (Last Will) if the cart vanishes (~45 s).
  *             Before restarting for a firmware update the cart itself
  *             publishes {"online":false,"reason":"update"} and
  *             disconnects cleanly (the broker then drops the Last Will).
+ *             (If hotel_id is not yet provisioned after an OTA upgrade, falls back to
+ *             legacy packcheck/v1/cart/<id>/... topics until provisioned.)
  *           - Retained task messages are ignored (always stale).
  *           - Task events while offline are queued (16, RAM) and sent
  *             after the reconnect with "ago" (seconds since the event).

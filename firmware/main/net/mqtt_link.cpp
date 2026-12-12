@@ -8,6 +8,7 @@
 #include "net/wifi.h"
 #include "net/ota.h"
 #include "core/clock.h"
+#include "logic/mqtt_topics.h"
 #include "logic/task_id.h"
 
 #include <atomic>
@@ -43,8 +44,10 @@ esp_mqtt_client_handle_t s_client = nullptr;
 bool     s_started = false;
 uint32_t s_gen = UINT32_MAX;             // cart_config generation in use
 cart_config::Config s_cfg = {};
-char s_topic_status[96], s_topic_task[96], s_topic_mode[96], s_topic_online[96];
-char s_topic_ota[96], s_topic_ota_state[96];
+char s_client_id[logic::MQTT_CLIENT_SIZE];
+char s_topic_status[logic::MQTT_TOPIC_SIZE], s_topic_task[logic::MQTT_TOPIC_SIZE];
+char s_topic_mode[logic::MQTT_TOPIC_SIZE],   s_topic_online[logic::MQTT_TOPIC_SIZE];
+char s_topic_ota[logic::MQTT_TOPIC_SIZE],    s_topic_ota_state[logic::MQTT_TOPIC_SIZE];
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_just_connected{false};
@@ -166,7 +169,7 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
     auto e = static_cast<esp_mqtt_event_handle_t>(data);
     switch ((esp_mqtt_event_id_t)id) {
         case MQTT_EVENT_CONNECTED:
-            ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_cfg.cart_id);
+            ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_client_id);
             esp_mqtt_client_subscribe(s_client, s_topic_task, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_mode, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_ota, QOS);
@@ -244,19 +247,25 @@ void destroy_client()
 void create_client()
 {
     s_cfg = cart_config::get();
-    snprintf(s_topic_status, sizeof s_topic_status, "packcheck/v1/cart/%s/status", s_cfg.cart_id);
-    snprintf(s_topic_task,   sizeof s_topic_task,   "packcheck/v1/cart/%s/task",   s_cfg.cart_id);
-    snprintf(s_topic_mode,   sizeof s_topic_mode,   "packcheck/v1/cart/%s/mode",   s_cfg.cart_id);
-    snprintf(s_topic_online, sizeof s_topic_online, "packcheck/v1/cart/%s/online", s_cfg.cart_id);
-    snprintf(s_topic_ota, sizeof s_topic_ota, "packcheck/v1/cart/%s/ota", s_cfg.cart_id);
-    snprintf(s_topic_ota_state, sizeof s_topic_ota_state, "packcheck/v1/cart/%s/ota/state", s_cfg.cart_id);
+    bool topics_ok =
+        logic::build_cart_topic(s_topic_status, sizeof s_topic_status, s_cfg.hotel_id, s_cfg.cart_id, "status") &&
+        logic::build_cart_topic(s_topic_task,   sizeof s_topic_task,   s_cfg.hotel_id, s_cfg.cart_id, "task") &&
+        logic::build_cart_topic(s_topic_mode,   sizeof s_topic_mode,   s_cfg.hotel_id, s_cfg.cart_id, "mode") &&
+        logic::build_cart_topic(s_topic_online, sizeof s_topic_online, s_cfg.hotel_id, s_cfg.cart_id, "online") &&
+        logic::build_cart_topic(s_topic_ota,    sizeof s_topic_ota,    s_cfg.hotel_id, s_cfg.cart_id, "ota") &&
+        logic::build_cart_topic(s_topic_ota_state, sizeof s_topic_ota_state, s_cfg.hotel_id, s_cfg.cart_id, "ota/state") &&
+        logic::build_mqtt_client_id(s_client_id, sizeof s_client_id, s_cfg.hotel_id, s_cfg.cart_id);
+    if (!topics_ok) {
+        ESP_LOGE(TAG, "Invalid hotel_id/cart_id configuration; MQTT client not started");
+        return;
+    }
 
     esp_mqtt_client_config_t m = {};
     m.broker.address.hostname  = s_cfg.host;
     m.broker.address.port      = s_cfg.port;
     m.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
     m.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;   // verify the broker
-    m.credentials.client_id    = s_cfg.cart_id;     // unique per cart
+    m.credentials.client_id    = s_client_id;     // scoped by hotel + cart when hotel_id is set
     m.credentials.username     = s_cfg.user[0] ? s_cfg.user : nullptr;
     m.credentials.authentication.password = s_cfg.pass[0] ? s_cfg.pass : nullptr;
     m.session.keepalive        = KEEPALIVE_S;
@@ -269,8 +278,13 @@ void create_client()
     s_client = esp_mqtt_client_init(&m);
     if (!s_client) { ESP_LOGE(TAG, "Client init failed"); return; }
     esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, on_event, nullptr);
-    ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/cart/%s/...",
-             s_cfg.host, s_cfg.port, s_cfg.cart_id);
+    if (s_cfg.hotel_id[0]) {
+        ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/hotel/%s/cart/%s/...",
+                 s_cfg.host, s_cfg.port, s_cfg.hotel_id, s_cfg.cart_id);
+    } else {
+        ESP_LOGW(TAG, "Hotel ID not set; using legacy topics packcheck/v1/cart/%s/... (broker %s:%u)",
+                 s_cfg.cart_id, s_cfg.host, s_cfg.port);
+    }
 }
 
 // ---------------------------------------------------------
@@ -333,9 +347,16 @@ void update()
         // ID must not report them. Broker/login changes keep the queue.
         // (First provisioning: old ID "" -> events are this cart's: kept.)
         const cart_config::Config next = cart_config::get();
-        if (s_cfg.cart_id[0] && strcmp(s_cfg.cart_id, next.cart_id) != 0 && s_q_count) {
-            ESP_LOGW(TAG, "Cart ID changed (%s -> %s): %d offline event(s) dropped",
-                     s_cfg.cart_id, next.cart_id[0] ? next.cart_id : "none", s_q_count);
+        if (s_cfg.cart_id[0] &&
+                (strcmp(s_cfg.cart_id, next.cart_id) != 0 ||
+                 strcmp(s_cfg.hotel_id, next.hotel_id) != 0) &&
+                s_q_count) {
+            ESP_LOGW(TAG, "Cart namespace changed (%s/%s -> %s/%s): %d offline event(s) dropped",
+                     s_cfg.hotel_id[0] ? s_cfg.hotel_id : "-",
+                     s_cfg.cart_id,
+                     next.hotel_id[0] ? next.hotel_id : "-",
+                     next.cart_id[0] ? next.cart_id : "none",
+                     s_q_count);
             s_q_head = s_q_count = 0;
         }
         destroy_client();

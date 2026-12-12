@@ -79,7 +79,7 @@ class TaskServiceTest {
 
         verify(cartRepository).findByCartIdAndHotelHotelId("CRT-10", 42L);
         InOrder inOrder = inOrder(mqttService, cartRepository);
-        inOrder.verify(mqttService).publishTaskRequest("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
+        inOrder.verify(mqttService).publishTaskRequest(42L, "CRT-10", 3, "Room 301", TaskType.CHECK_IN);
     }
 
     @Test
@@ -99,6 +99,7 @@ class TaskServiceTest {
 
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(mqttService, never()).publishTaskRequest(
+                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),
@@ -124,6 +125,7 @@ class TaskServiceTest {
 
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(mqttService, never()).publishTaskRequest(
+                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),
@@ -150,6 +152,7 @@ class TaskServiceTest {
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(cartRepository).findByCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId());
         verify(mqttService, times(0)).publishTaskRequest(
+                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),

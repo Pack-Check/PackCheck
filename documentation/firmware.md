@@ -127,7 +127,7 @@ Testing note: the native USB port stops in light sleep, so while it is plugged i
 
 ## Connectivity
 
-All topics start with `packcheck/v1/cart/<cartId>/`. QoS 1, keepalive 30 s, TLS with certificate verification. Full contract: [mqtt-contract.md](./mqtt-contract.md).
+All topics start with `packcheck/v1/hotel/<hotelId>/cart/<cartId>/` (falling back to `packcheck/v1/cart/<cartId>/` only if `hotel_id` is not yet provisioned in flash). QoS 1, keepalive 30 s, TLS with certificate verification. Full contract: [mqtt-contract.md](./mqtt-contract.md).
 
 When the network is down: task events are queued (16 entries) and sent after the reconnect with `ago`; MQTT pauses while Wi-Fi is down; Wi-Fi reconnects with back-off. Retained task messages and duplicate task IDs are ignored.
 
@@ -145,7 +145,7 @@ Safety rules in the cart:
 Release procedure:
 1. Raise `PROJECT_VER` in `firmware/CMakeLists.txt` and run `idf.py build`; the build signs `build/packcheck.bin` with `keys/packcheck_signing_key.pem`.
 2. Create a GitHub release in `Pack-Check/packcheck-firmware`, tag `v<version>` (with the v), attach `build/packcheck.bin`.
-3. Publish `{"version":"<version>","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v<version>/packcheck.bin"}` to `packcheck/v1/cart/<id>/ota`.
+3. Publish `{"version":"<version>","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v<version>/packcheck.bin"}` to `packcheck/v1/hotel/<hotelId>/cart/<id>/ota`.
 4. Watch `ota/state`: UPDATED with the new `fw` means done.
 
 Signing key rules: the `.pem` never goes into git (`keys/` and `*.pem` are ignored, and CI fails if one is tracked), chat, screenshots or the cloud; it is backed up privately. CI builds with a throwaway key and never publishes that image.
@@ -162,15 +162,15 @@ idf.py -p COMx flash monitor
 - External components (MQTT client, cJSON) download on the first build; commit `dependencies.lock`, never `managed_components/`.
 
 Provisioning (USB only):
-1. Type `provision`: cart ID, broker host and port, MQTT username and password (the password is never shown again).
+1. Type `provision`: hotel ID, cart ID, broker host and port, MQTT username and password (the password is never shown again).
 2. Wi-Fi: hold WIFI_SETUP while powering on; pick the hotel network on a phone via the cart's hotspot.
 3. Calibration (technician): hold CALIBRATION_PAGE 2 s, empty cart in its normal position, press CALIBRATION.
 4. Floor beacons: iBeacons with the PackCheck UUID need no setup; other tags `beacon add <MAC> <floor>`; set the close level with `floor threshold <dBm>` after a `floor survey` in the hotel.
 
 | Command | What it does |
 |---|---|
-| `show` | Cart ID, broker, firmware, Wi-Fi, MQTT, floor, update and power state |
-| `provision` / `clear` | Set or erase cart ID and MQTT login |
+| `show` | Hotel ID, Cart ID, broker, firmware, Wi-Fi, MQTT, floor, update and power state |
+| `provision` / `clear` | Set or erase hotel ID, cart ID and MQTT login |
 | `beacon scan` / `list` / `add` / `del` | Find and register BLE tags |
 | `floor watch` / `survey` / `history [clear]` / `threshold [dBm]` | Live floor signals, guided measurement, diary, close level |
 | `ota <version> <url>` | Start a signed update over USB (team only) |

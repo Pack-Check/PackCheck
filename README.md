@@ -147,7 +147,7 @@ network on a phone.
 
 ## MQTT Topics
 
-All topics are `packcheck/v1/cart/{id}/...`, QoS 1. Full contract with payloads:
+All topics are `packcheck/v1/hotel/{hotelId}/cart/{id}/...`, QoS 1. Full contract with payloads:
 [`documentation/mqtt-contract.md`](documentation/mqtt-contract.md).
 
 | Topic | Direction | Retain | Payload |

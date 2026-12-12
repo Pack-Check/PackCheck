@@ -90,7 +90,8 @@ public class GoogleOAuth2SuccessHandler
                 new AdminLoginResponse(
                         token,
                         admin.getName(),
-                        admin.getHotel().getHotelName()
+                        admin.getHotel().getHotelName(),
+                        admin.getHotel().getHotelId()
                 );
 
 
@@ -114,6 +115,11 @@ public class GoogleOAuth2SuccessHandler
 
         String safeHotelName =
                 escapeJavaScript(loginResponse.getHotelName());
+
+        String safeHotelId =
+                loginResponse.getHotelId() == null
+                        ? "null"
+                        : String.valueOf(loginResponse.getHotelId());
 
         String safeEmail =
                 escapeJavaScript(email);
@@ -146,6 +152,7 @@ public class GoogleOAuth2SuccessHandler
                         + "token: '" + safeToken + "',"
                         + "userName: '" + safeUserName + "',"
                         + "hotelName: '" + safeHotelName + "',"
+                        + "hotelId: " + safeHotelId + ","
                         + "email: '" + safeEmail + "'"
                         + "};"
 

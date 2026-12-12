@@ -32,21 +32,22 @@ In the serial monitor (`idf.py -p COMx monitor`) type:
 
     provision
 
-and answer: cart ID, broker host, broker port (8883), MQTT username,
+and answer: hotel ID, cart ID, broker host, broker port (8883), MQTT username,
 MQTT password. Enter keeps the current value, Ctrl+C cancels.
 `show` prints the settings (password hidden), `clear` erases them.
-Stored in flash; survives firmware and OTA updates.
+Stored in flash; survives firmware and OTA updates. (Carts upgraded over OTA without
+a stored hotel ID temporarily use legacy `packcheck/v1/cart/<id>/...` topics until provisioned.)
 
 ## MQTT messages (backend contract)
 
-Topics (`<id>` = cart ID):
+Topics (`<hotelId>` = numeric hotel ID, `<id>` = cart ID):
 
 | Topic | Direction | Payload |
 |---|---|---|
-| `packcheck/v1/cart/<id>/task`   | backend -> cart | `{"requestedFloor":4,"requestedRoom":"412","taskType":"Check-out","taskId":"T-1042"}` or `{"action":"cancel","taskId":"T-1042"}` |
-| `packcheck/v1/cart/<id>/mode`   | backend -> cart (publish RETAINED) | `{"mode":"MAINTENANCE"}` / `{"mode":"ACTIVE"}` |
-| `packcheck/v1/cart/<id>/status` | cart -> backend | `{"taskStatus":"IN_PROGRESS","taskId":"T-1042","occupancy":"OCCUPIED","motion":"MOVING","floor":3,"battery":-1,"fault":"NONE"}` |
-| `packcheck/v1/cart/<id>/online` | cart/broker -> backend | `{"online":true}` on connect, `{"online":false}` from the broker (Last Will) ~45 s after the cart vanishes. Retained. |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/task`   | backend -> cart | `{"requestedFloor":4,"requestedRoom":"412","taskType":"Check-out","taskId":"T-1042"}` or `{"action":"cancel","taskId":"T-1042"}` |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/mode`   | backend -> cart (publish RETAINED) | `{"mode":"MAINTENANCE"}` / `{"mode":"ACTIVE"}` |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/status` | cart -> backend | `{"taskStatus":"IN_PROGRESS","taskId":"T-1042","occupancy":"OCCUPIED","motion":"MOVING","floor":3,"battery":-1,"fault":"NONE"}` |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/online` | cart/broker -> backend | `{"online":true}` on connect, `{"online":false}` from the broker (Last Will) ~45 s after the cart vanishes. Retained. |
 
 Status is sent only when something changes. Extra fields: `refused`
 (BUSY / NOT_READY / MAINTENANCE, once, after a refused request) and
@@ -94,8 +95,8 @@ signed with `keys/packcheck_signing_key.pem`).
 
 | Topic | Direction | Retain | Payload |
 |---|---|---|---|
-| `packcheck/v1/cart/<id>/ota` | team -> cart | allowed | `{"version":"0.14.1","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v0.14.1/packcheck.bin"}` |
-| `packcheck/v1/cart/<id>/ota/state` | cart -> team | yes | `{"state":"DOWNLOADING","version":"0.14.1","fw":"0.14.0","progress":50}` |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/ota` | team -> cart | allowed | `{"version":"0.14.1","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v0.14.1/packcheck.bin"}` |
+| `packcheck/v1/hotel/<hotelId>/cart/<id>/ota/state` | cart -> team | yes | `{"state":"DOWNLOADING","version":"0.14.1","fw":"0.14.0","progress":50}` |
 
 States: WAITING (until idle and parked), DOWNLOADING (0/25/50/75 %),
 REBOOTING, FAILED (+reason), ALREADY, then UPDATED or ROLLED_BACK after the
@@ -128,7 +129,7 @@ The allowed link prefix is in `main/net/ota_config.h`.
 1. Bump `PROJECT_VER` in `CMakeLists.txt`, build (`idf.py build`).
 2. Upload `build/packcheck.bin` (the signed one) to a GitHub release tagged
    `v<version>` in the public firmware repository.
-3. Publish to `packcheck/v1/cart/<id>/ota` (or type `ota <version> <url>`
+3. Publish to `packcheck/v1/hotel/<hotelId>/cart/<id>/ota` (or type `ota <version> <url>`
    over USB) and watch `.../ota/state`.
 
 ## Power saving

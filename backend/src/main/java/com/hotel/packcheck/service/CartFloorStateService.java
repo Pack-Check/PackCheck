@@ -2,6 +2,7 @@ package com.hotel.packcheck.service;
 
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -12,6 +13,7 @@ public class CartFloorStateService {
             new ConcurrentHashMap<>();
 
     public boolean hasFloorChanged(
+            Long hotelId,
             String cartId,
             Integer floor) {
 
@@ -19,18 +21,29 @@ public class CartFloorStateService {
             return false;
         }
 
-        Integer previousFloor =
-                lastKnownFloors.get(cartId);
+        String key = stateKey(hotelId, cartId);
+        Integer previousFloor = lastKnownFloors.get(key);
 
         if (floor.equals(previousFloor)) {
             return false;
         }
 
-        lastKnownFloors.put(cartId, floor);
+        lastKnownFloors.put(key, floor);
 
         return true;
     }
-    public Integer getLastKnownFloor(String cartId) {
-        return lastKnownFloors.get(cartId);
+
+    public Integer getLastKnownFloor(Long hotelId, String cartId) {
+        return lastKnownFloors.get(stateKey(hotelId, cartId));
+    }
+
+    private String stateKey(Long hotelId, String cartId) {
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException("Hotel ID must be a positive number.");
+        }
+        if (cartId == null || cartId.isBlank()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+        return hotelId + ":" + cartId.trim().toUpperCase(Locale.ROOT);
     }
 }
