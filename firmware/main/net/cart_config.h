@@ -17,6 +17,7 @@
 namespace cart_config {
 
 struct Config {
+    char     hotel_id[24];    // positive hotel ID (optional for OTA legacy fallback)
     char     cart_id[32];     // letters, digits, - and _ (used in topics)
     char     host[128];       // broker hostname
     uint16_t port;            // 8883 = MQTT over TLS
@@ -34,6 +35,7 @@ bool     clear();
 uint32_t generation();              // changes on every save/clear
 
 // Validation helpers (also used by the console while typing)
+bool valid_hotel_id(const char* s);
 bool valid_cart_id(const char* s);
 bool valid_host(const char* s);
 

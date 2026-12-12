@@ -3,7 +3,9 @@
 Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md).
 
 Broker: EMQX Cloud Serverless (TLS, port 8883). One login per cart for production.
-Cart ID example: `CRT012026`. All topics: `packcheck/v1/cart/<cartId>/...`
+Cart ID example: `CRT012026`. Hotel ID example: `1`. All topics: `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`
+
+> **Migration / Compatibility:** Existing OTA-updated firmware without a provisioned `hotel_id` in NVS falls back to legacy `packcheck/v1/cart/<cartId>/...` topics until `provision` sets `Hotel ID`. On the backend, setting `MQTT_LEGACY_TOPICS_ENABLED=true` enables temporary dual-subscription compatibility (routing legacy messages only when a canonical cart ID belongs unambiguously to a single hotel). Multi-hotel reuse of the same cart ID requires every shared cart to be provisioned with `hotel_id` and `MQTT_LEGACY_TOPICS_ENABLED=false`.
 
 ## Topics
 
@@ -59,12 +61,12 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - Task details (floor/room/type) are hidden on the cart screen until the bellboy presses ACCEPT.
 
 ## Broker checklist (EMQX)
-- [ ] Only the backend account may publish `packcheck/v1/cart/+/task` (deny everyone else)
-- [ ] Refuse retained publishes on `packcheck/v1/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
-- [ ] ACL: only the team/backend account may publish `packcheck/v1/cart/+/ota`
+- [ ] Only the backend account may publish `packcheck/v1/hotel/+/cart/+/task` (deny everyone else)
+- [ ] Refuse retained publishes on `packcheck/v1/hotel/+/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
+- [ ] ACL: only the team/backend account may publish `packcheck/v1/hotel/+/cart/+/ota`
 
 ## Backend checklist (Spring Boot)
-- [ ] Subscribe `packcheck/v1/cart/+/status`, `packcheck/v1/cart/+/online`, `packcheck/v1/cart/+/ota/state`
+- [ ] Subscribe `packcheck/v1/hotel/+/cart/+/status`, `packcheck/v1/hotel/+/cart/+/online`, `packcheck/v1/hotel/+/cart/+/ota/state`
 - [ ] Take `floor` from `status` (stop resolving it from `bssids`; stop publishing `.../floor`)
 - [ ] Send a `taskId` with every task (max 39 characters)
 - [ ] Never publish to `/task` with Retain

@@ -4,11 +4,29 @@ import java.util.List;
 
 public class CartStatusMessage {
 
+    private Long hotelId;
+    private String cartId;
     private String taskStatus;
     private String occupancy;
     private String motion;
     private int battery;
     private List<BssidReading> bssids;
+
+    public Long getHotelId() {
+        return hotelId;
+    }
+
+    public void setHotelId(Long hotelId) {
+        this.hotelId = hotelId;
+    }
+
+    public String getCartId() {
+        return cartId;
+    }
+
+    public void setCartId(String cartId) {
+        this.cartId = cartId;
+    }
 
     public String getTaskStatus() {
         return taskStatus;

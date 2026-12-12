@@ -1,0 +1,105 @@
+// logic/mqtt_topics.h: used by mqtt_link, cart_config
+#include "check.h"
+#include "logic/mqtt_topics.h"
+
+#include <cstring>
+
+TEST(hotel_id_validation)
+{
+    CHECK(logic::valid_hotel_id("1"));
+    CHECK(logic::valid_hotel_id("42"));
+    CHECK(logic::valid_hotel_id("1234567890123456789"));
+
+    CHECK(!logic::valid_hotel_id(nullptr));
+    CHECK(!logic::valid_hotel_id(""));
+    CHECK(!logic::valid_hotel_id("0"));
+    CHECK(!logic::valid_hotel_id("01"));
+    CHECK(!logic::valid_hotel_id("-1"));
+    CHECK(!logic::valid_hotel_id("hotel1"));
+    CHECK(!logic::valid_hotel_id("1/2"));
+    CHECK(!logic::valid_hotel_id("+"));
+    CHECK(!logic::valid_hotel_id("#"));
+    CHECK(!logic::valid_hotel_id("1 2"));
+    CHECK(!logic::valid_hotel_id("12345678901234567890")); // 20 digits exceeds limit
+}
+
+TEST(cart_id_validation)
+{
+    CHECK(logic::valid_cart_id("CRT-01"));
+    CHECK(logic::valid_cart_id("crt_10"));
+    CHECK(logic::valid_cart_id("CRT012026"));
+
+    CHECK(!logic::valid_cart_id(nullptr));
+    CHECK(!logic::valid_cart_id(""));
+    CHECK(!logic::valid_cart_id("CRT/01"));
+    CHECK(!logic::valid_cart_id("CRT+01"));
+    CHECK(!logic::valid_cart_id("CRT#01"));
+    CHECK(!logic::valid_cart_id("CRT 01"));
+    CHECK(!logic::valid_cart_id("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456")); // 32 chars
+}
+
+TEST(hotel_scoped_topics_built_correctly)
+{
+    char topic[logic::MQTT_TOPIC_SIZE];
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "status"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/status"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "task"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/task"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "floor"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/floor"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "mode"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/mode"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "online"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/online"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "ota"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/ota"), 0);
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "7", "CRT-01", "ota/state"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/hotel/7/cart/CRT-01/ota/state"), 0);
+}
+
+TEST(same_cart_id_in_different_hotels_has_distinct_topics_and_client_ids)
+{
+    char t1[logic::MQTT_TOPIC_SIZE], t2[logic::MQTT_TOPIC_SIZE];
+    char c1[logic::MQTT_CLIENT_SIZE], c2[logic::MQTT_CLIENT_SIZE];
+
+    CHECK(logic::build_cart_topic(t1, sizeof t1, "1", "CRT-01", "status"));
+    CHECK(logic::build_cart_topic(t2, sizeof t2, "2", "CRT-01", "status"));
+    CHECK(std::strcmp(t1, t2) != 0);
+
+    CHECK(logic::build_mqtt_client_id(c1, sizeof c1, "1", "CRT-01"));
+    CHECK(logic::build_mqtt_client_id(c2, sizeof c2, "2", "CRT-01"));
+    CHECK_EQ(std::strcmp(c1, "h1-CRT-01"), 0);
+    CHECK_EQ(std::strcmp(c2, "h2-CRT-01"), 0);
+    CHECK(std::strcmp(c1, c2) != 0);
+}
+
+TEST(empty_hotel_id_keeps_legacy_ota_compatibility_fallback)
+{
+    char topic[logic::MQTT_TOPIC_SIZE];
+    char client[logic::MQTT_CLIENT_SIZE];
+
+    CHECK(logic::build_cart_topic(topic, sizeof topic, "", "CRT-01", "status"));
+    CHECK_EQ(std::strcmp(topic, "packcheck/v1/cart/CRT-01/status"), 0);
+
+    CHECK(logic::build_mqtt_client_id(client, sizeof client, nullptr, "CRT-01"));
+    CHECK_EQ(std::strcmp(client, "CRT-01"), 0);
+}
+
+TEST(invalid_identifiers_or_short_buffers_are_rejected)
+{
+    char small_buf[16];
+    char topic[logic::MQTT_TOPIC_SIZE];
+
+    CHECK(!logic::build_cart_topic(small_buf, sizeof small_buf, "1", "CRT-01", "status"));
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, "abc", "CRT-01", "status"));
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, "1", "CRT/01", "status"));
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, "1", "CRT-01", ""));
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, "1", "CRT-01", "+"));
+}

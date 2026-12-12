@@ -2055,8 +2055,16 @@ function HotelConfigurationPage({
 
       if (response.ok) {
         const data = await response.json();
+        const updatedHotelId =
+          typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : profile.hotelId;
+        if (updatedHotelId !== undefined) {
+          localStorage.setItem("pack_check_hotel_id", String(updatedHotelId));
+        }
         updateHotelConfig({
           ...profile,
+          hotelId: updatedHotelId,
           hotelName: data.hotelName,
           city: data.city,
           state: data.state,

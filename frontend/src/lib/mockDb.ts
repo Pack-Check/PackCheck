@@ -96,6 +96,7 @@ export interface OperationalRequest {
 }
 
 export interface HotelConfig {
+  hotelId?: number;
   hotelName: string;
   city: string;
   state: string;
@@ -130,9 +131,12 @@ const EMPTY_CONFIG: HotelConfig = {
 
 function normalizeConfig(config: Partial<HotelConfig>): HotelConfig {
   const setupCompleted = Boolean(config.setupCompleted ?? config.isConfigured);
+  const parsedHotelId = Number(config.hotelId);
+  const hotelId = Number.isInteger(parsedHotelId) && parsedHotelId > 0 ? parsedHotelId : undefined;
   return {
     ...EMPTY_CONFIG,
     ...config,
+    hotelId,
     floorsCount: Number(config.floorsCount) || 0,
     cartsCount: Number(config.cartsCount) || 0,
     setupCompleted,

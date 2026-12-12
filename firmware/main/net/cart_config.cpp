@@ -3,6 +3,7 @@
  * Purpose : See cart_config.h.
  * ========================================================= */
 #include "net/cart_config.h"
+#include "logic/mqtt_topics.h"
 
 #include <atomic>
 #include <cctype>
@@ -42,18 +43,28 @@ bool init()
     c.port = DEFAULT_PORT;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        read_str(h, "id",   c.cart_id, sizeof c.cart_id);
-        read_str(h, "host", c.host,    sizeof c.host);
-        read_str(h, "user", c.user,    sizeof c.user);
-        read_str(h, "pass", c.pass,    sizeof c.pass);
+        read_str(h, "hotel_id", c.hotel_id, sizeof c.hotel_id);
+        read_str(h, "id",       c.cart_id,  sizeof c.cart_id);
+        read_str(h, "host",     c.host,     sizeof c.host);
+        read_str(h, "user",     c.user,     sizeof c.user);
+        read_str(h, "pass",     c.pass,     sizeof c.pass);
         uint16_t p;
         if (nvs_get_u16(h, "port", &p) == ESP_OK && p) c.port = p;
         nvs_close(h);
     }
+    if (c.hotel_id[0] && !valid_hotel_id(c.hotel_id)) {
+        ESP_LOGW(TAG, "Ignoring invalid stored hotel_id \"%s\"", c.hotel_id);
+        c.hotel_id[0] = 0;
+    }
     s_cfg = c;
     if (provisioned()) {
-        ESP_LOGI(TAG, "Cart \"%s\", broker %s:%u, user \"%s\"",
-                 c.cart_id, c.host, c.port, c.user);
+        if (c.hotel_id[0]) {
+            ESP_LOGI(TAG, "Hotel %s, Cart \"%s\", broker %s:%u, user \"%s\"",
+                     c.hotel_id, c.cart_id, c.host, c.port, c.user);
+        } else {
+            ESP_LOGW(TAG, "Cart \"%s\", broker %s:%u (legacy topics: no Hotel ID set, run 'provision')",
+                     c.cart_id, c.host, c.port);
+        }
     } else {
         ESP_LOGW(TAG, "Not provisioned: type 'provision' in the serial monitor");
     }
@@ -75,13 +86,14 @@ Config get()
     return c;
 }
 
+bool valid_hotel_id(const char* s)
+{
+    return logic::valid_hotel_id(s);
+}
+
 bool valid_cart_id(const char* s)
 {
-    size_t n = strlen(s);
-    if (n == 0 || n > 31) return false;
-    for (; *s; s++)
-        if (!isalnum((unsigned char)*s) && *s != '-' && *s != '_') return false;
-    return true;
+    return logic::valid_cart_id(s);
 }
 
 bool valid_host(const char* s)
@@ -95,10 +107,22 @@ bool valid_host(const char* s)
 
 bool save(const Config& c)
 {
-    if (!valid_cart_id(c.cart_id) || !valid_host(c.host) || c.port == 0) return false;
+    if ((c.hotel_id[0] && !valid_hotel_id(c.hotel_id))
+            || !valid_cart_id(c.cart_id)
+            || !valid_host(c.host)
+            || c.port == 0) {
+        return false;
+    }
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
-    esp_err_t e = nvs_set_str(h, "id", c.cart_id);
+    esp_err_t e = ESP_OK;
+    if (c.hotel_id[0]) {
+        e = nvs_set_str(h, "hotel_id", c.hotel_id);
+    } else {
+        esp_err_t erase_err = nvs_erase_key(h, "hotel_id");
+        if (erase_err != ESP_OK && erase_err != ESP_ERR_NVS_NOT_FOUND) e = erase_err;
+    }
+    if (e == ESP_OK) e = nvs_set_str(h, "id", c.cart_id);
     if (e == ESP_OK) e = nvs_set_str(h, "host", c.host);
     if (e == ESP_OK) e = nvs_set_u16(h, "port", c.port);
     if (e == ESP_OK) e = nvs_set_str(h, "user", c.user);

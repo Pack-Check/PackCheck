@@ -23,6 +23,13 @@ import {
 } from "@/lib/mockDb";
 import { DEFAULT_ROYAL_RITIS_HOTEL_DATA, parseRoyalRitisHotelRequests } from "@/lib/hotelData";
 import { createAliasCoordinator } from "@/lib/receptionAlerts";
+import {
+  getCartStatusPath,
+  getCartStatusRootPath,
+  getLegacyCartStatusPath,
+  isRecord,
+  parsePositiveHotelId,
+} from "@/lib/cartStatus";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 export interface User {
@@ -36,7 +43,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isAuthOpen: boolean;
   setIsAuthOpen: (open: boolean) => void;
-  login: (id: string, name: string, role: "admin" | "manager", hotelName?: string) => void;
+  login: (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number) => void;
   logout: () => void;
 
   // Hotel Setup
@@ -83,10 +90,6 @@ const DEFAULT_CONFIG: HotelConfig = {
   floorsCount: 0, cartsCount: 0, setupCompleted: false, isConfigured: false,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 function isBackendCart(value: unknown): value is { cartId: string; mode?: string } {
   return isRecord(value)
     && typeof value.cartId === "string"
@@ -105,6 +108,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [requests, setRequestsState] = useState<OperationalRequest[]>([]);
   const [latestFirebaseNotification, setLatestFirebaseNotification] = useState<OperationalRequest | null>(null);
   const clearingRoomsRef = useRef<Map<string, number>>(new Map());
+  const cartListenersRef = useRef<Array<() => void>>([]);
+
+  const resolveCurrentHotelId = (): number | undefined =>
+    parsePositiveHotelId(hotelConfig.hotelId) ??
+    (typeof window !== "undefined"
+      ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"))
+      : undefined);
+
+  const resolveCartStatusPath = (cartId: string): string | null => {
+    const namespacedPath = getCartStatusPath(resolveCurrentHotelId(), cartId);
+    if (namespacedPath) return namespacedPath;
+    if (process.env.NEXT_PUBLIC_LEGACY_CART_STATUS_FALLBACK === "true") {
+      return getLegacyCartStatusPath(cartId);
+    }
+    return null;
+  };
+
+  const writeCartStatusUpdate = (
+    cartId: string,
+    updates: Record<string, unknown>,
+    warnMessage?: string
+  ) => {
+    try {
+      const cartPath = resolveCartStatusPath(cartId);
+      if (cartPath) {
+        update(ref(rtdb, cartPath), updates).catch(() => {});
+      }
+    } catch (e) {
+      if (warnMessage) {
+        console.warn(warnMessage, e);
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cartListenersRef.current.forEach((unsub) => unsub());
+      cartListenersRef.current = [];
+    };
+  }, []);
 
   // Load operational data and authentication on mount
   useEffect(() => {
@@ -135,6 +178,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
 
       const loadedConfig = getHotelConfig();
+      const storedHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
+      if (!loadedConfig.hotelId && storedHotelId !== undefined) {
+        loadedConfig.hotelId = storedHotelId;
+      }
       const storedHotelName = localStorage.getItem("pack_check_hotel_name");
       if (!loadedConfig.hotelName && storedHotelName) {
         loadedConfig.hotelName = storedHotelName;
@@ -218,7 +265,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hotelConfig.hotelName, user]);
 
-  // Firebase integration for carts — direct Realtime Database cartStatus connection
+  // Firebase integration for carts — hotel-namespaced Realtime Database cartStatus connection
   useEffect(() => {
     const unsubscribes: Array<() => void> = [];
     let activeSession = true;
@@ -229,6 +276,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const liveStatusByCart = new Map<string, Record<string, unknown>>();
     const normalizeCartId = (value?: string) =>
       (value || "").trim().toUpperCase();
+
+    const effectiveHotelId =
+      parsePositiveHotelId(hotelConfig.hotelId) ??
+      (typeof window !== "undefined"
+        ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"))
+        : undefined);
+    const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
 
     const reconcileRegisteredCarts = () => {
       setCartsState((prev) => {
@@ -299,6 +353,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const idleCartNorms = new Set<string>();
       Object.entries(latestCartStatusSnapshot).forEach(([cartKey, rawVal]) => {
         if (!isRecord(rawVal)) return;
+        if (effectiveHotelId !== undefined && rawVal.hotelId !== undefined && rawVal.hotelId !== null) {
+          if (parsePositiveHotelId(rawVal.hotelId) !== effectiveHotelId) return;
+        }
         const cartId = typeof rawVal.cartId === "string" && rawVal.cartId ? rawVal.cartId : cartKey;
         const norm = normalizeCartId(cartId);
         if (!registeredIds.has(norm)) return;
@@ -329,25 +386,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     reconcileRegisteredCarts();
 
-    // Direct RTDB subscription; only registered carts are admitted into state.
-    const allCartsRef = ref(rtdb, "cartStatus");
-    const allCartsListener = onValue(
-      allCartsRef,
-      (snapshot) => {
-        if (!activeSession) return;
-        const data = snapshot.val();
-        latestCartStatusSnapshot = isRecord(data) ? data : {};
-        refreshLiveCartStatuses();
-        reconcileRegisteredCarts();
-      },
-      (error) => {
-        console.warn("RTDB cartStatus subscription error:", error);
-      }
-    );
-    unsubscribes.push(() => off(allCartsRef, "value", allCartsListener));
+    // Direct RTDB subscription scoped to the hotel's cartStatus/{hotelId} namespace.
+    const namespacedRootPath = getCartStatusRootPath(effectiveHotelId);
+    const rtdbPath =
+      namespacedRootPath ??
+      (process.env.NEXT_PUBLIC_LEGACY_CART_STATUS_FALLBACK === "true" ? "cartStatus" : null);
+
+    if (rtdbPath) {
+      const hotelCartsRef = ref(rtdb, rtdbPath);
+      const allCartsListener = onValue(
+        hotelCartsRef,
+        (snapshot) => {
+          if (!activeSession) return;
+          const data = snapshot.val();
+          latestCartStatusSnapshot = isRecord(data) ? data : {};
+          refreshLiveCartStatuses();
+          reconcileRegisteredCarts();
+        },
+        (error) => {
+          console.warn(`RTDB ${rtdbPath} subscription error:`, error);
+        }
+      );
+      unsubscribes.push(() => off(hotelCartsRef, "value", allCartsListener));
+    } else if (token && effectiveHotelId === undefined) {
+      // Backfill hotelId for sessions signed in prior to hotel-namespaced RTDB paths
+      fetch(`${API_BASE_URL}/packcheck/configuration/current`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: abortController.signal
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cfg: unknown) => {
+          if (!activeSession || !isRecord(cfg)) return;
+          const discoveredHotelId = parsePositiveHotelId(cfg.hotelId);
+          if (discoveredHotelId === undefined) return;
+          localStorage.setItem("pack_check_hotel_id", String(discoveredHotelId));
+          setHotelConfigState((prev) => {
+            const updated: HotelConfig = {
+              ...prev,
+              hotelId: discoveredHotelId,
+              ...(typeof cfg.hotelName === "string" && cfg.hotelName ? { hotelName: cfg.hotelName } : {}),
+            };
+            saveHotelConfig(updated);
+            return updated;
+          });
+        })
+        .catch(() => {});
+    }
 
     // 2. Optional backend carts sync if token is available
-    const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
     if (token) {
       fetch(`${API_BASE_URL}/packcheck/carts`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -379,9 +465,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       abortController.abort();
       unsubscribes.forEach((unsub) => unsub());
     };
-  }, [user]);
+  }, [user, hotelConfig.hotelId]);
 
-  const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string) => {
+  const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number) => {
     const newUser: User = { id, name, role };
     setUser(newUser);
     localStorage.setItem("pack_check_user", JSON.stringify(newUser));
@@ -391,12 +477,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       effectiveHotelName = localStorage.getItem("pack_check_hotel_name") || undefined;
     }
 
-    if (effectiveHotelName) {
-      localStorage.setItem("pack_check_hotel_name", effectiveHotelName);
+    let effectiveHotelId = parsePositiveHotelId(hotelId);
+    if (effectiveHotelId === undefined && typeof window !== "undefined") {
+      effectiveHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
+    }
+
+    if (effectiveHotelName || effectiveHotelId !== undefined) {
+      if (effectiveHotelName) {
+        localStorage.setItem("pack_check_hotel_name", effectiveHotelName);
+      }
+      if (effectiveHotelId !== undefined) {
+        localStorage.setItem("pack_check_hotel_id", String(effectiveHotelId));
+      }
       const currentConfig = getHotelConfig();
       const updatedConfig: HotelConfig = {
         ...currentConfig,
-        hotelName: effectiveHotelName,
+        ...(effectiveHotelId !== undefined ? { hotelId: effectiveHotelId } : {}),
+        ...(effectiveHotelName ? { hotelName: effectiveHotelName } : {}),
         setupCompleted: true,
         isConfigured: true
       };
@@ -425,9 +522,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    cartListenersRef.current.forEach((unsub) => unsub());
+    cartListenersRef.current = [];
     setUser(null);
     localStorage.removeItem("pack_check_user");
     localStorage.removeItem("pack_check_token");
+    localStorage.removeItem("pack_check_hotel_id");
     // Clear state in memory
     setHotelConfigState(DEFAULT_CONFIG);
     setCartsState([]);
@@ -483,26 +583,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     setCartsState(prev => [...prev, newCart]);
 
-    const cartRef = ref(rtdb, `cartStatus/${id}`);
-    onValue(cartRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        setCartsState(prev => prev.map(c => {
-          if (c.id === id) {
-            return {
-              ...c,
-              floor: data.floor ?? c.floor ?? 1,
-              status: c.status === "Maintenance" ? "Maintenance" : "Active",
-              occupancy: (String(data.occupancy).toUpperCase() === "EMPTY" || String(data.occupancy).toUpperCase() === "AVAILABLE") ? "AVAILABLE" : "OCCUPIED",
-              currentTask: data.taskStatus === "IDLE" ? "Ready for dispatch" : (data.taskStatus || c.currentTask),
-              battery: typeof data.battery === "number" ? data.battery : (c.battery || 100),
-              motion: data.motion || "STATIONARY"
-            };
-          }
-          return c;
-        }));
-      }
-    });
+    const cartPath = resolveCartStatusPath(id);
+    if (cartPath) {
+      const cartRef = ref(rtdb, cartPath);
+      const listener = onValue(cartRef, (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+          setCartsState(prev => prev.map(c => {
+            if (c.id === id) {
+              return {
+                ...c,
+                floor: data.floor ?? c.floor ?? 1,
+                status: c.status === "Maintenance" ? "Maintenance" : "Active",
+                occupancy: (String(data.occupancy).toUpperCase() === "EMPTY" || String(data.occupancy).toUpperCase() === "AVAILABLE") ? "AVAILABLE" : "OCCUPIED",
+                currentTask: data.taskStatus === "IDLE" ? "Ready for dispatch" : (data.taskStatus || c.currentTask),
+                battery: typeof data.battery === "number" ? data.battery : (c.battery || 100),
+                motion: data.motion || "STATIONARY"
+              };
+            }
+            return c;
+          }));
+        }
+      });
+      cartListenersRef.current.push(() => off(cartRef, "value", listener));
+    }
 
     setHotelConfigState(prev => {
       const updatedConfig = { ...prev, cartsCount: prev.cartsCount + 1 };
@@ -663,14 +767,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCartsState(updatedCarts);
     saveCarts(updatedCarts);
 
-    try {
-      const updates = {
-        taskStatus: "SENT",
-        requestedFloor: reqFloor,
-        requestedRoom: reqRoom
-      };
-      update(ref(rtdb, `cartStatus/${cart.id}`), updates).catch(() => {});
-    } catch {}
+    writeCartStatusUpdate(cart.id, {
+      taskStatus: "SENT",
+      requestedFloor: reqFloor,
+      requestedRoom: reqRoom
+    });
   };
 
   const addNotification = (reqFloor: number, reqRoom: string, typeOrReason?: string): OperationalRequest => {
@@ -733,14 +834,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveCarts(updatedCarts);
 
     if (isEnding) {
-      try {
-        const updates = {
-          taskStatus: "IDLE",
-          requestedFloor: null,
-          requestedRoom: null
-        };
-        update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-      } catch {}
+      writeCartStatusUpdate(cartId, {
+        taskStatus: "IDLE",
+        requestedFloor: null,
+        requestedRoom: null
+      });
     }
   };
 
@@ -819,14 +917,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setCartsState(updatedCarts);
         saveCarts(updatedCarts);
 
-        try {
-          const updates = {
-            taskStatus: "IDLE",
-            requestedFloor: null,
-            requestedRoom: null
-          };
-          update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-        } catch {}
+        writeCartStatusUpdate(cartId, {
+          taskStatus: "IDLE",
+          requestedFloor: null,
+          requestedRoom: null
+        });
       }
     }
   };
@@ -868,16 +963,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setCartsState(updatedCarts);
     saveCarts(updatedCarts);
 
-    try {
-      const updates = {
+    writeCartStatusUpdate(
+      cartId,
+      {
         taskStatus: "SENT",
         requestedFloor: assignedFloor,
         requestedRoom: assignedRoom
-      };
-      update(ref(rtdb, `cartStatus/${cartId}`), updates).catch(() => {});
-    } catch (e) {
-      console.warn("Failed to update cartStatus in RTDB on assign:", e);
-    }
+      },
+      "Failed to update cartStatus in RTDB on assign:"
+    );
   };
 
   return (

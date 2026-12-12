@@ -40,7 +40,7 @@ public class BellboyHeadAuthenticationService {
 
         BellboyHead bellboyHead =
                 bellboyHeadRepository
-                        .findByLoginId(authentication.getName())
+                        .findByLoginIdWithHotel(authentication.getName())
                         .orElseThrow(() ->
                                 new RuntimeException(
                                         "Bellboy Head not found."
@@ -55,7 +55,8 @@ public class BellboyHeadAuthenticationService {
         return new BellboyHeadLoginResponse(
                 token,
                 "Bellboy Head",
-                bellboyHead.getHotel().getHotelName()
+                bellboyHead.getHotel().getHotelName(),
+                bellboyHead.getHotel().getHotelId()
         );
     }
 }

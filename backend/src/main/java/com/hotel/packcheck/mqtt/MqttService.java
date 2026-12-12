@@ -26,9 +26,11 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -166,20 +168,48 @@ public class MqttService implements MqttCallback {
         );
     }
 
+    private static final String LEGACY_STATUS_TOPIC = "packcheck/v1/cart/+/status";
+    private static final String LEGACY_TASK_TOPIC = "packcheck/v1/cart/+/task";
+    private static final String LEGACY_FLOOR_TOPIC = "packcheck/v1/cart/+/floor";
+    private static final String LEGACY_MODE_TOPIC = "packcheck/v1/cart/+/mode";
+
     private List<String> requiredTopics() {
 
-        return List.of(
-                mqttConfig.getTopics().getStatus(),
-                mqttConfig.getTopics().getTask(),
-                mqttConfig.getTopics().getFloor(),
-                mqttConfig.getTopics().getMode()
-        );
+        Set<String> topics = new LinkedHashSet<>();
+
+        MqttConfig.Topics configured = mqttConfig.getTopics();
+        if (configured != null) {
+            addIfPresent(topics, configured.getStatus());
+            addIfPresent(topics, configured.getTask());
+            addIfPresent(topics, configured.getFloor());
+            addIfPresent(topics, configured.getMode());
+        }
+
+        if (mqttConfig.isLegacyTopicsEnabled()) {
+            topics.add(LEGACY_STATUS_TOPIC);
+            topics.add(LEGACY_TASK_TOPIC);
+            topics.add(LEGACY_FLOOR_TOPIC);
+            topics.add(LEGACY_MODE_TOPIC);
+        }
+
+        return List.copyOf(topics);
+    }
+
+    private static void addIfPresent(Set<String> topics, String topic) {
+        if (topic != null && !topic.isBlank()) {
+            topics.add(topic);
+        }
     }
 
     @Override
     public void messageArrived(
             String topic,
             MqttMessage message) {
+
+        if (message == null || message.getPayload() == null) {
+            System.err.println("Ignored empty MQTT message on topic: " + topic);
+            return;
+        }
 
         String payload =
                 new String(
@@ -191,37 +221,113 @@ public class MqttService implements MqttCallback {
         System.out.println("Topic: " + topic);
         System.out.println("Payload: " + payload);
 
-        if (!topic.matches(
-                "packcheck/v1/cart/[^/]+/status")) {
+        ParsedCartTopic parsedTopic;
+        try {
+            parsedTopic = parseTopic(topic);
+        } catch (IllegalArgumentException exception) {
+            System.err.println(
+                    "Rejected malformed MQTT topic '" + topic + "': "
+                            + exception.getMessage()
+            );
+            return;
+        }
 
+        if (parsedTopic.legacy() && !mqttConfig.isLegacyTopicsEnabled()) {
+            System.err.println(
+                    "Ignored un-namespaced legacy MQTT topic (legacy compatibility disabled): "
+                            + topic
+            );
+            return;
+        }
+
+        if (!"status".equals(parsedTopic.channel())) {
             return;
         }
 
         try {
+            Cart cart;
+            Long hotelId;
+            String topicCartId = parsedTopic.cartId();
+            String canonicalCartId = canonicalizeCartId(topicCartId);
 
-            String[] topicParts =
-                    topic.split("/");
-
-            String cartId =
-                    topicParts[3];
-
-            Cart cart =
-                    cartRepository
-                            .findByCanonicalCartId(cartId.trim().toUpperCase(Locale.ROOT))
-                            .orElseThrow(() ->
-                                    new IllegalArgumentException(
-                                            "Cart not found: " + cartId
-                                    )
-                            );
-
-            Long hotelId =
-                    cart.getHotel().getHotelId();
+            if (parsedTopic.legacy()) {
+                List<Cart> matches =
+                        cartRepository.findAllByCanonicalCartId(canonicalCartId);
+                if (matches.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Cart not found: " + topicCartId
+                    );
+                }
+                if (matches.size() > 1) {
+                    throw new IllegalArgumentException(
+                            "Ambiguous legacy MQTT topic for cart '"
+                                    + topicCartId
+                                    + "' shared across "
+                                    + matches.size()
+                                    + " hotels."
+                    );
+                }
+                cart = matches.get(0);
+                if (cart.getHotel() == null
+                        || cart.getHotel().getHotelId() == null
+                        || cart.getHotel().getHotelId() <= 0) {
+                    throw new IllegalArgumentException(
+                            "Cart has no valid hotel assignment: " + topicCartId
+                    );
+                }
+                hotelId = cart.getHotel().getHotelId();
+            } else {
+                hotelId = parsedTopic.hotelId();
+                cart = cartRepository
+                        .findByCanonicalCartIdAndHotelHotelId(
+                                canonicalCartId,
+                                hotelId
+                        )
+                        .orElseThrow(() ->
+                                new IllegalArgumentException(
+                                        "Cart not found for hotel "
+                                                + hotelId
+                                                + ": "
+                                                + topicCartId
+                                )
+                        );
+                if (cart.getHotel() != null
+                        && cart.getHotel().getHotelId() != null
+                        && !hotelId.equals(cart.getHotel().getHotelId())) {
+                    throw new IllegalArgumentException(
+                            "Mismatched hotel assignment for cart "
+                                    + topicCartId
+                                    + ": expected "
+                                    + hotelId
+                    );
+                }
+                if (cart.getCartId() != null
+                        && !canonicalCartId.equals(canonicalizeCartId(cart.getCartId()))) {
+                    throw new IllegalArgumentException(
+                            "Mismatched cart identifier for hotel "
+                                    + hotelId
+                                    + ": expected "
+                                    + topicCartId
+                    );
+                }
+            }
 
             CartStatusMessage status =
                     objectMapper.readValue(
                             payload,
                             CartStatusMessage.class
                     );
+
+            if (status == null) {
+                throw new IllegalArgumentException("Status payload must not be null.");
+            }
+
+            validatePayloadIdentifiers(status, hotelId, canonicalCartId);
+
+            String resolvedCartId =
+                    cart.getCartId() != null && !cart.getCartId().isBlank()
+                            ? cart.getCartId()
+                            : topicCartId;
 
             Integer floor =
                     floorConfigurationService
@@ -231,21 +337,31 @@ public class MqttService implements MqttCallback {
                             );
 
             if (floor == null) {
-                floor = cartFloorStateService.getLastKnownFloor(cartId);
+                floor = cartFloorStateService.getLastKnownFloor(hotelId, resolvedCartId);
             }
 
             if (cartFloorStateService.hasFloorChanged(
-                    cartId,
+                    hotelId,
+                    resolvedCartId,
                     floor)) {
 
-                publishFloorUpdate(
-                        cartId,
-                        floor
-                );
+                if (parsedTopic.legacy()) {
+                    publishLegacyFloorUpdate(topicCartId, floor);
+                } else {
+                    publishFloorUpdate(
+                            hotelId,
+                            topicCartId,
+                            floor
+                    );
+                }
             }
 
             System.out.println(
-                    "Cart ID: " + cartId
+                    "Hotel ID: " + hotelId
+            );
+
+            System.out.println(
+                    "Cart ID: " + resolvedCartId
             );
 
             System.out.println(
@@ -276,8 +392,13 @@ public class MqttService implements MqttCallback {
                     new HashMap<>();
 
             firebaseStatus.put(
+                    "hotelId",
+                    hotelId
+            );
+
+            firebaseStatus.put(
                     "cartId",
-                    cartId
+                    resolvedCartId
             );
 
             if (floor != null) {
@@ -313,7 +434,8 @@ public class MqttService implements MqttCallback {
             );
 
             firebaseRealtimeService.updateCartStatus(
-                    cartId,
+                    hotelId,
+                    resolvedCartId,
                     firebaseStatus
             );
 
@@ -322,11 +444,15 @@ public class MqttService implements MqttCallback {
             );
 
             System.out.println(
-                    "Cart ID: " + cartId
+                    "Hotel ID: " + hotelId
             );
 
             System.out.println(
-                    "Firebase Path: cartStatus/" + cartId
+                    "Cart ID: " + resolvedCartId
+            );
+
+            System.out.println(
+                    "Firebase Path: cartStatus/" + hotelId + "/" + resolvedCartId
             );
 
         } catch (Exception e) {
@@ -336,6 +462,115 @@ public class MqttService implements MqttCallback {
                             + e.getMessage()
             );
         }
+    }
+
+    static ParsedCartTopic parseTopic(String topic) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("Topic must not be blank.");
+        }
+
+        String[] parts = topic.split("/", -1);
+
+        if (parts.length == 7
+                && "packcheck".equals(parts[0])
+                && "v1".equals(parts[1])
+                && "hotel".equals(parts[2])
+                && "cart".equals(parts[4])) {
+            Long hotelId = parsePositiveHotelId(parts[3]);
+            String cartId = validateCartIdSegment(parts[5]);
+            String channel = validateChannel(parts[6]);
+            return new ParsedCartTopic(hotelId, cartId, channel, false);
+        }
+
+        if (parts.length == 5
+                && "packcheck".equals(parts[0])
+                && "v1".equals(parts[1])
+                && "cart".equals(parts[2])) {
+            String cartId = validateCartIdSegment(parts[3]);
+            String channel = validateChannel(parts[4]);
+            return new ParsedCartTopic(null, cartId, channel, true);
+        }
+
+        throw new IllegalArgumentException("Unsupported MQTT topic structure: " + topic);
+    }
+
+    static Long parsePositiveHotelId(String segment) {
+        if (segment == null || segment.isEmpty() || !segment.matches("^[1-9][0-9]*$")) {
+            throw new IllegalArgumentException("Invalid hotelId segment: " + segment);
+        }
+        try {
+            long parsed = Long.parseLong(segment);
+            if (parsed <= 0) {
+                throw new IllegalArgumentException("Hotel ID must be positive: " + segment);
+            }
+            return parsed;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Invalid numeric hotelId: " + segment, exception);
+        }
+    }
+
+    static String validateCartIdSegment(String segment) {
+        if (segment == null || segment.isBlank()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+        for (int i = 0; i < segment.length(); i++) {
+            char ch = segment.charAt(i);
+            if (Character.isWhitespace(ch) || Character.isISOControl(ch)
+                    || ch == '/' || ch == '+' || ch == '#') {
+                throw new IllegalArgumentException("Cart ID contains invalid MQTT characters: " + segment);
+            }
+        }
+        return segment;
+    }
+
+    private static String validateChannel(String channel) {
+        if (channel == null || channel.isEmpty()) {
+            throw new IllegalArgumentException("Topic channel must not be empty.");
+        }
+        for (int i = 0; i < channel.length(); i++) {
+            char ch = channel.charAt(i);
+            if (Character.isWhitespace(ch) || ch == '+' || ch == '#') {
+                throw new IllegalArgumentException("Invalid topic channel: " + channel);
+            }
+        }
+        return channel;
+    }
+
+    private static void validatePayloadIdentifiers(
+            CartStatusMessage status,
+            Long expectedHotelId,
+            String expectedCanonicalCartId) {
+        if (status.getHotelId() != null) {
+            if (status.getHotelId() <= 0 || !expectedHotelId.equals(status.getHotelId())) {
+                throw new IllegalArgumentException(
+                        "Mismatched hotelId in payload: expected "
+                                + expectedHotelId
+                                + ", got "
+                                + status.getHotelId()
+                );
+            }
+        }
+        if (status.getCartId() != null) {
+            String payloadCartId = validateCartIdSegment(status.getCartId());
+            if (!expectedCanonicalCartId.equals(canonicalizeCartId(payloadCartId))) {
+                throw new IllegalArgumentException(
+                        "Mismatched cartId in payload: expected "
+                                + expectedCanonicalCartId
+                                + ", got "
+                                + status.getCartId()
+                );
+            }
+        }
+    }
+
+    private static String canonicalizeCartId(String cartId) {
+        if (cartId == null || cartId.isBlank()) {
+            throw new IllegalArgumentException("Cart ID must not be empty.");
+        }
+        return cartId.trim().toUpperCase(Locale.ROOT);
+    }
+
+    record ParsedCartTopic(Long hotelId, String cartId, String channel, boolean legacy) {
     }
 
     @Override
@@ -587,137 +822,109 @@ public class MqttService implements MqttCallback {
         );
     }
 
+    static String buildHotelCartTopic(
+            Long hotelId,
+            String cartId,
+            String channel) {
+
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException("Hotel ID must be a positive number.");
+        }
+
+        String validCartId = validateCartIdSegment(cartId);
+        String validChannel = validateChannel(channel);
+
+        return "packcheck/v1/hotel/"
+                + hotelId
+                + "/cart/"
+                + validCartId
+                + "/"
+                + validChannel;
+    }
+
     public void publishTaskRequest(
+            Long hotelId,
             String cartId,
             int requestedFloor,
             String requestedRoom,
             TaskType taskType) {
 
-        String topic =
-                "packcheck/v1/cart/" +
-                        cartId +
-                        "/task";
+        String topic = buildHotelCartTopic(hotelId, cartId, "task");
 
         String payload;
 
         try {
-
             payload =
                     buildTaskRequestPayload(
                             requestedFloor,
                             requestedRoom,
                             taskType
                     );
-
-            MqttMessage message =
-                    new MqttMessage(
-                            payload.getBytes(
-                                    StandardCharsets.UTF_8
-                            )
-                    );
-
-            message.setQos(1);
-
-            mqttClient.publish(
-                    topic,
-                    message
-            );
-
-            System.out.println(
-                    "TASK REQUEST PUBLISHED"
-            );
-
-            System.out.println(
-                    "Topic: " + topic
-            );
-
-            System.out.println(
-                    "Payload: " + payload
-            );
-
-        } catch (JacksonException | MqttException e) {
-
+        } catch (JacksonException e) {
             System.err.println(
-                    "Failed to publish task request: "
-                            + e.getMessage()
+                    "Failed to serialize task request: " + e.getMessage()
             );
-
             throw new IllegalStateException(
                     "Unable to send task request to cart",
                     e
             );
         }
+
+        publishJson(
+                topic,
+                payload,
+                "TASK REQUEST PUBLISHED",
+                "Unable to send task request to cart",
+                false
+        );
     }
 
     public void publishFloorUpdate(
+            Long hotelId,
+            String cartId,
+            int floor) {
+
+        String topic = buildHotelCartTopic(hotelId, cartId, "floor");
+        String payload = buildFloorUpdatePayload(floor);
+
+        publishJson(
+                topic,
+                payload,
+                "FLOOR UPDATE PUBLISHED",
+                "Unable to send floor update to cart",
+                false
+        );
+    }
+
+    private void publishLegacyFloorUpdate(
             String cartId,
             int floor) {
 
         String topic =
-                "packcheck/v1/cart/" +
-                        cartId +
-                        "/floor";
+                "packcheck/v1/cart/"
+                        + validateCartIdSegment(cartId)
+                        + "/floor";
+        String payload = buildFloorUpdatePayload(floor);
 
-        String payload =
-                """
-                {
-                    "floor": %d
-                }
-                """.formatted(
-                        floor
-                );
-
-        try {
-
-            MqttMessage message =
-                    new MqttMessage(
-                            payload.getBytes(
-                                    StandardCharsets.UTF_8
-                            )
-                    );
-
-            message.setQos(1);
-
-            mqttClient.publish(
-                    topic,
-                    message
-            );
-
-            System.out.println(
-                    "FLOOR UPDATE PUBLISHED"
-            );
-
-            System.out.println(
-                    "Topic: " + topic
-            );
-
-            System.out.println(
-                    "Payload: " + payload
-            );
-
-        } catch (MqttException e) {
-
-            System.err.println(
-                    "Failed to publish floor update: "
-                            + e.getMessage()
-            );
-
-            throw new IllegalStateException(
-                    "Unable to send floor update to cart",
-                    e
-            );
-        }
+        publishJson(
+                topic,
+                payload,
+                "FLOOR UPDATE PUBLISHED",
+                "Unable to send floor update to cart",
+                false
+        );
     }
 
     public void publishModeUpdate(
+            Long hotelId,
             String cartId,
             CartMode mode) {
 
-        String topic =
-                "packcheck/v1/cart/" +
-                        cartId +
-                        "/mode";
+        if (mode == null) {
+            throw new IllegalArgumentException("Cart mode must not be null.");
+        }
 
+        String topic = buildHotelCartTopic(hotelId, cartId, "mode");
         String payload =
                 """
                 {
@@ -727,43 +934,54 @@ public class MqttService implements MqttCallback {
                         mode.name()
                 );
 
-        try {
+        publishJson(
+                topic,
+                payload,
+                "MODE UPDATE PUBLISHED",
+                "Unable to send mode update to cart",
+                false
+        );
+    }
 
+    private static String buildFloorUpdatePayload(int floor) {
+        return """
+                {
+                    "floor": %d
+                }
+                """.formatted(floor);
+    }
+
+    private void publishJson(
+            String topic,
+            String payload,
+            String logTitle,
+            String errorMessage,
+            boolean retained) {
+
+        if (mqttClient == null) {
+            throw new IllegalStateException(errorMessage + " (MQTT client not initialized)");
+        }
+
+        try {
             MqttMessage message =
                     new MqttMessage(
-                            payload.getBytes(
-                                    StandardCharsets.UTF_8
-                            )
+                            payload.getBytes(StandardCharsets.UTF_8)
                     );
-
             message.setQos(1);
+            message.setRetained(retained);
 
-            mqttClient.publish(
-                    topic,
-                    message
-            );
+            mqttClient.publish(topic, message);
 
-            System.out.println(
-                    "MODE UPDATE PUBLISHED"
-            );
-
-            System.out.println(
-                    "Topic: " + topic
-            );
-
-            System.out.println(
-                    "Payload: " + payload
-            );
+            System.out.println(logTitle);
+            System.out.println("Topic: " + topic);
+            System.out.println("Payload: " + payload);
 
         } catch (MqttException e) {
-
             System.err.println(
-                    "Failed to publish mode update: "
-                            + e.getMessage()
+                    logTitle + " failed: " + e.getMessage()
             );
-
             throw new IllegalStateException(
-                    "Unable to send mode update to cart",
+                    errorMessage,
                     e
             );
         }
