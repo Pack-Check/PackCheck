@@ -5,9 +5,6 @@ on:
     types:
       - opened
       - synchronize
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -17,8 +14,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect affected components
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      firmware: ${{ steps.filter.outputs.firmware }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Filter changed components
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed_files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          all_components=false
+          if grep -q '^\.github/workflows/ci\.yml$' <<< "$changed_files"; then
+            all_components=true
+          fi
+
+          for component in frontend backend firmware; do
+            affected=false
+            if [[ "$all_components" == true ]] || grep -q "^${component}/" <<< "$changed_files"; then
+              affected=true
+            fi
+            echo "$component=$affected" >> "$GITHUB_OUTPUT"
+          done
+
   frontend:
     name: Frontend checks
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,6 +75,8 @@ jobs:
 
   backend:
     name: Backend tests
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,6 +96,8 @@ jobs:
 
   firmware:
     name: ESP32-S3 firmware build (ESP-IDF)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     # Same ESP-IDF version the team builds with locally.
     container: espressif/idf:v6.1.1
@@ -97,6 +133,8 @@ jobs:
 
   firmware-tests:
     name: Firmware unit tests (host)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     # Pure decision rules in firmware/main/logic, built for the PC:
     # no ESP32 and no ESP-IDF needed.
     runs-on: ubuntu-latest
@@ -114,6 +152,7 @@ jobs:
     name: All CI checks
     if: ${{ always() }}
     needs:
+      - changes
       - frontend
       - backend
       - firmware
@@ -121,9 +160,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify every CI job succeeded
-        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' || needs.firmware-tests.result != 'success' }}
+        if: ${{ needs.changes.result != 'success' || needs.frontend.result == 'cancelled' || (needs.changes.outputs.frontend == 'true' && needs.frontend.result != 'success') || needs.backend.result == 'cancelled' || (needs.changes.outputs.backend == 'true' && needs.backend.result != 'success') || needs.firmware.result == 'cancelled' || (needs.changes.outputs.firmware == 'true' && needs.firmware.result != 'success') || needs.firmware-tests.result == 'cancelled' || (needs.changes.outputs.firmware == 'true' && needs.firmware-tests.result != 'success') }}
         run: |
           echo "At least one CI job did not succeed."
+          echo "Frontend affected: ${{ needs.changes.outputs.frontend }}"
+          echo "Backend affected: ${{ needs.changes.outputs.backend }}"
+          echo "Firmware affected: ${{ needs.changes.outputs.firmware }}"
           echo "Frontend: ${{ needs.frontend.result }}"
           echo "Backend: ${{ needs.backend.result }}"
           echo "Firmware: ${{ needs.firmware.result }}"
