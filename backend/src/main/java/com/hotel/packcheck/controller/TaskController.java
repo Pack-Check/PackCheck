@@ -76,13 +76,13 @@ public class TaskController {
 
             return ResponseEntity
                     .status(HttpStatus.CONFLICT)
-                    .body(exception.getMessage());
+                    .body("Task request was rejected.");
 
         } catch (IllegalArgumentException exception) {
 
             return ResponseEntity
                     .status(HttpStatus.FORBIDDEN)
-                    .body(exception.getMessage());
+                    .body("Task request is not permitted.");
         }
     }
 }

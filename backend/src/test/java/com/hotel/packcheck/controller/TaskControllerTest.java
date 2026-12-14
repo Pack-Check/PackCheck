@@ -76,7 +76,7 @@ class TaskControllerTest {
         ResponseEntity<String> response = controller.createTask(auth, req);
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
-        assertEquals("Cart CRT-10 rejected the task because it is busy.", response.getBody());
+        assertEquals("Task request was rejected.", response.getBody());
     }
 
     @Test
@@ -92,7 +92,7 @@ class TaskControllerTest {
         ResponseEntity<String> response = controller.createTask(auth, req);
 
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
-        assertEquals("Cart not found for this hotel.", response.getBody());
+        assertEquals("Task request is not permitted.", response.getBody());
     }
 
     @Test
