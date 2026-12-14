@@ -70,7 +70,8 @@ class TaskControllerTest {
             "BUSY, 'Cart is currently busy. Please try again shortly.'",
             "MAINTENANCE, 'Cart is under maintenance. Please select another cart.'",
             "NO_ACK, 'Cart did not respond. Please try again.'",
-            "INTERRUPTED, 'Task request could not be completed. Please try again.'"
+            "INTERRUPTED, 'Task request could not be completed. Please try again.'",
+            "DUPLICATE_TASK, 'A task request with this ID is already in progress.'"
     })
     void returnsConflictWithSafeMessageForKnownRejectionReason(String reason, String expectedMessage) {
         TaskController controller = new TaskController(taskService);

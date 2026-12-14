@@ -27,11 +27,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -345,6 +349,46 @@ class MqttServiceRoutingTest {
         verify(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), msgCaptor.capture());
         var sentNode = new ObjectMapper().readTree(new String(msgCaptor.getValue().getPayload(), StandardCharsets.UTF_8));
         assertEquals("task-ack-1", sentNode.get("taskId").asText());
+    }
+
+    @Test
+    void dispatchTaskRequestRejectsDuplicateTaskIdWithoutReplacingExistingWaiter() throws Exception {
+        CountDownLatch publishStarted = new CountDownLatch(1);
+        CountDownLatch allowAcknowledgment = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            publishStarted.countDown();
+            assertTrue(allowAcknowledgment.await(2, TimeUnit.SECONDS));
+            String ackPayload = """
+                    {
+                      "taskId": "task-duplicate-1",
+                      "taskStatus": "IN_PROGRESS",
+                      "occupancy": "OCCUPIED",
+                      "motion": "MOVING",
+                      "battery": 80
+                    }
+                    """;
+            service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
+            return null;
+        }).when(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        CompletableFuture<Void> firstRequest = CompletableFuture.runAsync(
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-duplicate-1")
+        );
+        try {
+            assertTrue(publishStarted.await(2, TimeUnit.SECONDS));
+
+            TaskRejectedException ex = assertThrows(
+                    TaskRejectedException.class,
+                    () -> service.dispatchTaskRequest(1L, "CRT-10", 3, "301", TaskType.CHECK_IN, "task-duplicate-1")
+            );
+            assertEquals("DUPLICATE_TASK", ex.getReason());
+            verify(mqttClient, org.mockito.Mockito.times(1))
+                    .publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+        } finally {
+            allowAcknowledgment.countDown();
+        }
+
+        firstRequest.get(2, TimeUnit.SECONDS);
     }
 
     @Test

@@ -1033,7 +1033,14 @@ public class MqttService implements MqttCallback {
         String canonicalCartId = canonicalizeCartId(validCartId);
         TaskAckKey ackKey = new TaskAckKey(hotelId, canonicalCartId, normalizedTaskId);
         CompletableFuture<TaskAckResult> waiter = new CompletableFuture<>();
-        pendingTaskAcks.put(ackKey, waiter);
+        CompletableFuture<TaskAckResult> existingWaiter = pendingTaskAcks.putIfAbsent(ackKey, waiter);
+        if (existingWaiter != null) {
+            throw new TaskRejectedException(
+                    "A task request with this ID is already in progress.",
+                    "DUPLICATE_TASK",
+                    normalizedTaskId
+            );
+        }
 
         try {
             publishTaskRequest(

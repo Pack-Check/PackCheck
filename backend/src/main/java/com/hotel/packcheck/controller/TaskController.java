@@ -96,6 +96,7 @@ public class TaskController {
             case "MAINTENANCE" -> "Cart is under maintenance. Please select another cart.";
             case "NO_ACK" -> "Cart did not respond. Please try again.";
             case "INTERRUPTED" -> "Task request could not be completed. Please try again.";
+            case "DUPLICATE_TASK" -> "A task request with this ID is already in progress.";
             default -> "Task request was rejected.";
         };
     }
