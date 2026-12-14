@@ -1,0 +1,113 @@
+package com.hotel.packcheck.controller;
+
+import com.hotel.packcheck.dto.TaskRequest;
+import com.hotel.packcheck.entity.Admin;
+import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.enums.TaskType;
+import com.hotel.packcheck.exception.TaskRejectedException;
+import com.hotel.packcheck.mqtt.MqttService;
+import com.hotel.packcheck.security.AdminUserDetails;
+import com.hotel.packcheck.service.TaskService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+@ExtendWith(MockitoExtension.class)
+class TaskControllerTest {
+
+    @Mock
+    private TaskService taskService;
+
+    private static Authentication adminAuth(long hotelId) {
+        Hotel hotel = new Hotel();
+        hotel.setHotelId(hotelId);
+        hotel.setHotelName("Grand Hotel");
+
+        Admin admin = new Admin();
+        admin.setEmail("admin@hotel.test");
+        admin.setHotel(hotel);
+
+        AdminUserDetails details = new AdminUserDetails(admin);
+        return new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities());
+    }
+
+    private static TaskRequest request(String cartId, TaskType taskType) {
+        TaskRequest request = new TaskRequest();
+        request.setCartId(cartId);
+        request.setRequestedFloor(3);
+        request.setRequestedRoom("301");
+        request.setTaskType(taskType);
+        return request;
+    }
+
+    @Test
+    void returnsOkWhenCartAcknowledgesTask() {
+        TaskController controller = new TaskController(taskService);
+        Authentication auth = adminAuth(1L);
+        TaskRequest req = request("CRT-10", TaskType.CHECK_IN);
+
+        ResponseEntity<String> response = controller.createTask(auth, req);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("Task request sent", response.getBody());
+        verify(taskService).sendTaskRequest(req, ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel());
+    }
+
+    @Test
+    void returnsConflictWhenCartIsBusyOrInMaintenance() {
+        TaskController controller = new TaskController(taskService);
+        Authentication auth = adminAuth(1L);
+        Hotel hotel = ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel();
+        TaskRequest req = request("CRT-10", TaskType.CHECK_IN);
+
+        doThrow(new TaskRejectedException("Cart CRT-10 rejected the task because it is busy.", "BUSY", "t-1"))
+                .when(taskService).sendTaskRequest(req, hotel);
+
+        ResponseEntity<String> response = controller.createTask(auth, req);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals("Cart CRT-10 rejected the task because it is busy.", response.getBody());
+    }
+
+    @Test
+    void returnsForbiddenWhenCartDoesNotBelongToHotel() {
+        TaskController controller = new TaskController(taskService);
+        Authentication auth = adminAuth(1L);
+        Hotel hotel = ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel();
+        TaskRequest req = request("CRT-99", TaskType.CHECK_IN);
+
+        doThrow(new IllegalArgumentException("Cart not found for this hotel."))
+                .when(taskService).sendTaskRequest(req, hotel);
+
+        ResponseEntity<String> response = controller.createTask(auth, req);
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("Cart not found for this hotel.", response.getBody());
+    }
+
+    @Test
+    void returnsBadRequestWhenTaskTypeMissingOrTaskIdTooLong() {
+        TaskController controller = new TaskController(taskService);
+        Authentication auth = adminAuth(1L);
+
+        ResponseEntity<String> missingType = controller.createTask(auth, request("CRT-10", null));
+        assertEquals(HttpStatus.BAD_REQUEST, missingType.getStatusCode());
+
+        TaskRequest longTaskIdReq = request("CRT-10", TaskType.CHECK_IN);
+        longTaskIdReq.setTaskId("x".repeat(MqttService.MAX_TASK_ID_LENGTH + 1));
+        ResponseEntity<String> oversizedId = controller.createTask(auth, longTaskIdReq);
+        assertEquals(HttpStatus.BAD_REQUEST, oversizedId.getStatusCode());
+
+        verifyNoInteractions(taskService);
+    }
+}

@@ -44,6 +44,7 @@ import { useAuth } from "@/context/AuthContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import NumericKeypadInput from "@/components/NumericKeypadInput";
 import { API_BASE_URL } from "@/lib/apiConfig";
+import { extractTaskErrorMessage } from "@/lib/cartStatus";
 import {
   processReceptionNotificationEvent,
   syncAlertedRequestsCache
@@ -636,8 +637,8 @@ function FleetOperationsPage({
         setRequestRoom("");
         setRequestTaskType("CHECK_IN");
       } else {
-        const errText = await response.text().catch(() => null);
-        toast.error("Request Failed", { description: errText || "Could not send the request." });
+        const errText = await extractTaskErrorMessage(response);
+        toast.error(response.status === 409 ? "Cart Unavailable" : "Request Failed", { description: errText });
       }
     } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
@@ -851,8 +852,12 @@ function FleetOperationsPage({
                       const isIdle = taskStatus === "IDLE";
                       const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
-                      if (!isIdle && taskStatus === "WAITING") {
-                        requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>Waiting</span>;
+                      if (!isIdle && (taskStatus === "WAITING" || taskStatus === "WAITING_FOR_ACCEPT")) {
+                        requestActionContent = (
+                          <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>
+                            {taskStatus === "WAITING_FOR_ACCEPT" ? "Awaiting Accept" : "Waiting"}
+                          </span>
+                        );
                       } else if (!isIdle && taskStatus === "IN_PROGRESS") {
                         requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-blue)", borderColor: "var(--lux-blue)" }}>In Progress</span>;
                       } else if (!isIdle && taskStatus === "CART_REACHED_GUEST") {
@@ -1276,8 +1281,8 @@ function RequestActivityPage({
         setAssignRoom("");
         setAssignTaskType("CHECK_IN");
       } else {
-        const errText = await response.text().catch(() => null);
-        toast.error("Request Failed", { description: errText || "Could not send the request." });
+        const errText = await extractTaskErrorMessage(response);
+        toast.error(response.status === 409 ? "Cart Unavailable" : "Request Failed", { description: errText });
       }
     } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });

@@ -18,3 +18,4 @@ it belongs in `services/` or `net/` instead.
 | `occupancy_rule.h` | `services/occupancy.cpp` | does one sensor see a load |
 | `calibration_rule.h` | `services/calibration.cpp` | empty-cart baseline per sensor |
 | `task_id.h` | `net/mqtt_link.cpp`, `net/net_bus.h`, `app/task.h` | taskId size limit |
+| `task_refusal.h` | `core/app_task.cpp`, `net/mqtt_link.cpp` | rejected taskId correlation and reconnect state isolation |

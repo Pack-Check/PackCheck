@@ -4,6 +4,8 @@ import com.hotel.packcheck.dto.TaskRequest;
 import com.hotel.packcheck.entity.Hotel;
 import com.hotel.packcheck.security.AdminUserDetails;
 import com.hotel.packcheck.security.BellboyHeadUserDetails;
+import com.hotel.packcheck.exception.TaskRejectedException;
+import com.hotel.packcheck.mqtt.MqttService;
 import com.hotel.packcheck.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -52,6 +54,13 @@ public class TaskController {
                     .body("taskType must not be null");
         }
 
+        if (request.getTaskId() != null
+                && request.getTaskId().trim().length() > MqttService.MAX_TASK_ID_LENGTH) {
+            return ResponseEntity
+                    .badRequest()
+                    .body("taskId must be at most " + MqttService.MAX_TASK_ID_LENGTH + " characters");
+        }
+
         try {
 
             taskService.sendTaskRequest(
@@ -62,6 +71,12 @@ public class TaskController {
             return ResponseEntity.ok(
                     "Task request sent"
             );
+
+        } catch (TaskRejectedException exception) {
+
+            return ResponseEntity
+                    .status(HttpStatus.CONFLICT)
+                    .body(exception.getMessage());
 
         } catch (IllegalArgumentException exception) {
 

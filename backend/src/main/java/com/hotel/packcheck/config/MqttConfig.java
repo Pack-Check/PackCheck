@@ -11,6 +11,7 @@ public class MqttConfig {
     private String password;
     private String clientId;
     private boolean legacyTopicsEnabled = false;
+    private long taskAckTimeoutMs = 3000L;
 
     private Topics topics = new Topics();
 
@@ -60,6 +61,14 @@ public class MqttConfig {
 
     public void setLegacyTopicsEnabled(boolean legacyTopicsEnabled) {
         this.legacyTopicsEnabled = legacyTopicsEnabled;
+    }
+
+    public long getTaskAckTimeoutMs() {
+        return taskAckTimeoutMs;
+    }
+
+    public void setTaskAckTimeoutMs(long taskAckTimeoutMs) {
+        this.taskAckTimeoutMs = taskAckTimeoutMs;
     }
 
     public Topics getTopics() {

@@ -7,6 +7,8 @@ export interface Cart {
   status: 'Active' | 'Idle' | 'Maintenance';
   occupancy: 'AVAILABLE' | 'OCCUPIED';
   currentTask: string;
+  taskId?: string;
+  refused?: string;
   battery?: number;
   motion?: string;
   reqFloor?: number;
