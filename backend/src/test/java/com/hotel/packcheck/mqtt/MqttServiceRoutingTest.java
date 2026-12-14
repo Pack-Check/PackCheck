@@ -353,43 +353,39 @@ class MqttServiceRoutingTest {
 
     @Test
     void dispatchTaskRequestRejectsDuplicateTaskIdWithoutReplacingExistingWaiter() throws Exception {
-        mqttConfig.setTaskAckTimeoutMs(2000L);
+        mqttConfig.setTaskAckTimeoutMs(5000L);
         CountDownLatch publishStarted = new CountDownLatch(1);
-        CountDownLatch allowAcknowledgment = new CountDownLatch(1);
         doAnswer(invocation -> {
             publishStarted.countDown();
-            assertTrue(allowAcknowledgment.await(5, TimeUnit.SECONDS));
-            String ackPayload = """
-                    {
-                      "taskId": "task-duplicate-1",
-                      "taskStatus": "IN_PROGRESS",
-                      "occupancy": "OCCUPIED",
-                      "motion": "MOVING",
-                      "battery": 80
-                    }
-                    """;
-            service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
             return null;
         }).when(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
 
         CompletableFuture<Void> firstRequest = CompletableFuture.runAsync(
                 () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-duplicate-1")
         );
-        try {
-            assertTrue(publishStarted.await(2, TimeUnit.SECONDS));
 
-            TaskRejectedException ex = assertThrows(
-                    TaskRejectedException.class,
-                    () -> service.dispatchTaskRequest(1L, "CRT-10", 3, "301", TaskType.CHECK_IN, "task-duplicate-1")
-            );
-            assertEquals("DUPLICATE_TASK", ex.getReason());
-            verify(mqttClient, org.mockito.Mockito.times(1))
-                    .publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
-        } finally {
-            allowAcknowledgment.countDown();
-        }
+        assertTrue(publishStarted.await(2, TimeUnit.SECONDS));
 
-        firstRequest.get(6, TimeUnit.SECONDS);
+        TaskRejectedException ex = assertThrows(
+                TaskRejectedException.class,
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 3, "301", TaskType.CHECK_IN, "task-duplicate-1")
+        );
+        assertEquals("DUPLICATE_TASK", ex.getReason());
+        verify(mqttClient, org.mockito.Mockito.times(1))
+                .publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        String ackPayload = """
+                {
+                  "taskId": "task-duplicate-1",
+                  "taskStatus": "WAITING_FOR_ACCEPT",
+                  "occupancy": "EMPTY",
+                  "motion": "STATIONARY",
+                  "battery": 95
+                }
+                """;
+        service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
+
+        firstRequest.get(2, TimeUnit.SECONDS);
     }
 
     @Test
