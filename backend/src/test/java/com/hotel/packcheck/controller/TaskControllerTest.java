@@ -69,7 +69,9 @@ class TaskControllerTest {
     @CsvSource({
             "BUSY, 'Cart is currently busy. Please try again shortly.'",
             "MAINTENANCE, 'Cart is under maintenance. Please select another cart.'",
+            "NOT_READY, 'Cart is not ready to accept tasks. Please try again shortly.'",
             "NO_ACK, 'Cart did not respond. Please try again.'",
+            "UPDATING, 'Cart is updating its firmware. Please try again later.'",
             "INTERRUPTED, 'Task request could not be completed. Please try again.'",
             "DUPLICATE_TASK, 'A task request with this ID is already in progress.'"
     })
