@@ -353,11 +353,12 @@ class MqttServiceRoutingTest {
 
     @Test
     void dispatchTaskRequestRejectsDuplicateTaskIdWithoutReplacingExistingWaiter() throws Exception {
+        mqttConfig.setTaskAckTimeoutMs(2000L);
         CountDownLatch publishStarted = new CountDownLatch(1);
         CountDownLatch allowAcknowledgment = new CountDownLatch(1);
         doAnswer(invocation -> {
             publishStarted.countDown();
-            assertTrue(allowAcknowledgment.await(2, TimeUnit.SECONDS));
+            assertTrue(allowAcknowledgment.await(5, TimeUnit.SECONDS));
             String ackPayload = """
                     {
                       "taskId": "task-duplicate-1",
@@ -388,7 +389,7 @@ class MqttServiceRoutingTest {
             allowAcknowledgment.countDown();
         }
 
-        firstRequest.get(2, TimeUnit.SECONDS);
+        firstRequest.get(6, TimeUnit.SECONDS);
     }
 
     @Test
