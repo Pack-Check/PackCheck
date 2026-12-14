@@ -3,6 +3,8 @@ package com.hotel.packcheck.service;
 import com.hotel.packcheck.dto.TaskRequest;
 import com.hotel.packcheck.entity.Cart;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.enums.CartMode;
+import com.hotel.packcheck.exception.TaskRejectedException;
 import com.hotel.packcheck.repository.CartRepository;
 import com.hotel.packcheck.mqtt.MqttService;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -49,12 +52,36 @@ public class TaskService {
             throw new IllegalArgumentException("Cart not found for this hotel.");
         }
 
-        mqttService.publishTaskRequest(
+        if (cart.getMode() == CartMode.MAINTENANCE) {
+            throw new TaskRejectedException(
+                    "Cart " + cart.getCartId() + " is in maintenance mode.",
+                    "MAINTENANCE",
+                    null
+            );
+        }
+
+        String taskId = resolveTaskId(request.getTaskId());
+
+        mqttService.dispatchTaskRequest(
                 hotelId,
                 cart.getCartId(),
                 request.getRequestedFloor(),
                 request.getRequestedRoom(),
-                request.getTaskType()
+                request.getTaskType(),
+                taskId
         );
+    }
+
+    private static String resolveTaskId(String rawTaskId) {
+        if (rawTaskId == null || rawTaskId.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        String trimmed = rawTaskId.trim();
+        if (trimmed.length() > MqttService.MAX_TASK_ID_LENGTH) {
+            throw new IllegalArgumentException(
+                    "taskId must be at most " + MqttService.MAX_TASK_ID_LENGTH + " characters"
+            );
+        }
+        return trimmed;
     }
 }

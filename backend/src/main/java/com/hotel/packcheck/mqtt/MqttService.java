@@ -2,11 +2,14 @@ package com.hotel.packcheck.mqtt;
 
 import com.hotel.packcheck.config.MqttConfig;
 import com.hotel.packcheck.dto.CartStatusMessage;
+import com.hotel.packcheck.dto.CartWebSocketStatus;
 import com.hotel.packcheck.entity.Cart;
 import com.hotel.packcheck.enums.CartMode;
 import com.hotel.packcheck.enums.TaskType;
+import com.hotel.packcheck.exception.TaskRejectedException;
 import com.hotel.packcheck.repository.CartRepository;
 import com.hotel.packcheck.service.CartFloorStateService;
+import com.hotel.packcheck.service.CartWebSocketService;
 import com.hotel.packcheck.service.FirebaseRealtimeService;
 import com.hotel.packcheck.service.FloorConfigurationService;
 import jakarta.annotation.PostConstruct;
@@ -19,6 +22,7 @@ import org.eclipse.paho.mqttv5.client.MqttDisconnectResponse;
 import org.eclipse.paho.mqttv5.common.MqttException;
 import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.eclipse.paho.mqttv5.common.packet.MqttProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -31,11 +35,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -48,11 +55,17 @@ public class MqttService implements MqttCallback {
     private final ObjectMapper objectMapper;
     private final CartFloorStateService cartFloorStateService;
     private final FirebaseRealtimeService firebaseRealtimeService;
+    private final CartWebSocketService cartWebSocketService;
 
     private MqttClient mqttClient;
 
+    public static final int MAX_TASK_ID_LENGTH = 39;
+    private static final long DEFAULT_TASK_ACK_TIMEOUT_MS = 3000L;
     private static final int DEFAULT_MAX_RETRY_ATTEMPTS = 3;
     private static final long DEFAULT_RETRY_DELAY_SECONDS = 2L;
+
+    private final Map<TaskAckKey, CompletableFuture<TaskAckResult>> pendingTaskAcks =
+            new ConcurrentHashMap<>();
 
     private final SubscriptionRetryScheduler retryScheduler;
     private final Map<String, TopicRetryState> retryStates =
@@ -79,6 +92,29 @@ public class MqttService implements MqttCallback {
                 firebaseRealtimeService,
                 cartFloorStateService,
                 cartRepository,
+                null,
+                new ExecutorRetryScheduler()
+        );
+    }
+
+    @Autowired
+    public MqttService(
+            MqttConfig mqttConfig,
+            FloorConfigurationService floorConfigurationService,
+            ObjectMapper objectMapper,
+            FirebaseRealtimeService firebaseRealtimeService,
+            CartFloorStateService cartFloorStateService,
+            CartRepository cartRepository,
+            CartWebSocketService cartWebSocketService) {
+
+        this(
+                mqttConfig,
+                floorConfigurationService,
+                objectMapper,
+                firebaseRealtimeService,
+                cartFloorStateService,
+                cartRepository,
+                cartWebSocketService,
                 new ExecutorRetryScheduler()
         );
     }
@@ -92,12 +128,35 @@ public class MqttService implements MqttCallback {
             CartRepository cartRepository,
             SubscriptionRetryScheduler retryScheduler) {
 
+        this(
+                mqttConfig,
+                floorConfigurationService,
+                objectMapper,
+                firebaseRealtimeService,
+                cartFloorStateService,
+                cartRepository,
+                null,
+                retryScheduler
+        );
+    }
+
+    private MqttService(
+            MqttConfig mqttConfig,
+            FloorConfigurationService floorConfigurationService,
+            ObjectMapper objectMapper,
+            FirebaseRealtimeService firebaseRealtimeService,
+            CartFloorStateService cartFloorStateService,
+            CartRepository cartRepository,
+            CartWebSocketService cartWebSocketService,
+            SubscriptionRetryScheduler retryScheduler) {
+
         this.mqttConfig = mqttConfig;
         this.floorConfigurationService = floorConfigurationService;
         this.objectMapper = objectMapper;
         this.firebaseRealtimeService = firebaseRealtimeService;
         this.cartFloorStateService = cartFloorStateService;
         this.cartRepository = cartRepository;
+        this.cartWebSocketService = cartWebSocketService;
         this.retryScheduler = retryScheduler;
     }
 
@@ -388,6 +447,9 @@ public class MqttService implements MqttCallback {
                             status.getBattery()
             );
 
+            String taskId = normalizeOptionalText(status.getTaskId());
+            String refused = normalizeRefusalReason(status.getRefused());
+
             Map<String, Object> firebaseStatus =
                     new HashMap<>();
 
@@ -414,6 +476,16 @@ public class MqttService implements MqttCallback {
             );
 
             firebaseStatus.put(
+                    "taskId",
+                    taskId
+            );
+
+            firebaseStatus.put(
+                    "refused",
+                    refused
+            );
+
+            firebaseStatus.put(
                     "occupancy",
                     status.getOccupancy()
             );
@@ -437,6 +509,28 @@ public class MqttService implements MqttCallback {
                     hotelId,
                     resolvedCartId,
                     firebaseStatus
+            );
+
+            if (cartWebSocketService != null) {
+                CartWebSocketStatus wsStatus = new CartWebSocketStatus();
+                wsStatus.setHotelId(hotelId);
+                wsStatus.setCartId(resolvedCartId);
+                wsStatus.setFloor(floor);
+                wsStatus.setTaskStatus(status.getTaskStatus());
+                wsStatus.setOccupancy(status.getOccupancy());
+                wsStatus.setMotion(status.getMotion());
+                wsStatus.setBattery(status.getBattery());
+                wsStatus.setTaskId(taskId);
+                wsStatus.setRefused(refused);
+                cartWebSocketService.publishCartStatus(wsStatus);
+            }
+
+            resolvePendingTaskAck(
+                    hotelId,
+                    canonicalCartId,
+                    taskId,
+                    status.getTaskStatus(),
+                    refused
             );
 
             System.out.println(
@@ -795,9 +889,25 @@ public class MqttService implements MqttCallback {
             String requestedRoom,
             TaskType taskType) throws JacksonException {
 
+        return buildTaskRequestPayload(
+                requestedFloor,
+                requestedRoom,
+                taskType,
+                null
+        );
+    }
+
+    String buildTaskRequestPayload(
+            int requestedFloor,
+            String requestedRoom,
+            TaskType taskType,
+            String taskId) throws JacksonException {
+
         if (taskType == null) {
             throw new IllegalArgumentException("taskType must not be null");
         }
+
+        String normalizedTaskId = validateOptionalTaskId(taskId);
 
         Map<String, Object> payloadMap =
                 new LinkedHashMap<>();
@@ -816,6 +926,13 @@ public class MqttService implements MqttCallback {
                 "taskType",
                 taskType.name()
         );
+
+        if (normalizedTaskId != null) {
+            payloadMap.put(
+                    "taskId",
+                    normalizedTaskId
+            );
+        }
 
         return objectMapper.writeValueAsString(
                 payloadMap
@@ -849,7 +966,26 @@ public class MqttService implements MqttCallback {
             String requestedRoom,
             TaskType taskType) {
 
+        publishTaskRequest(
+                hotelId,
+                cartId,
+                requestedFloor,
+                requestedRoom,
+                taskType,
+                null
+        );
+    }
+
+    public void publishTaskRequest(
+            Long hotelId,
+            String cartId,
+            int requestedFloor,
+            String requestedRoom,
+            TaskType taskType,
+            String taskId) {
+
         String topic = buildHotelCartTopic(hotelId, cartId, "task");
+        String normalizedTaskId = validateOptionalTaskId(taskId);
 
         String payload;
 
@@ -858,7 +994,8 @@ public class MqttService implements MqttCallback {
                     buildTaskRequestPayload(
                             requestedFloor,
                             requestedRoom,
-                            taskType
+                            taskType,
+                            normalizedTaskId
                     );
         } catch (JacksonException e) {
             System.err.println(
@@ -877,6 +1014,147 @@ public class MqttService implements MqttCallback {
                 "Unable to send task request to cart",
                 false
         );
+    }
+
+    public void dispatchTaskRequest(
+            Long hotelId,
+            String cartId,
+            int requestedFloor,
+            String requestedRoom,
+            TaskType taskType,
+            String taskId) {
+
+        String normalizedTaskId = validateOptionalTaskId(taskId);
+        if (normalizedTaskId == null) {
+            throw new IllegalArgumentException("taskId must not be blank.");
+        }
+
+        String validCartId = validateCartIdSegment(cartId);
+        String canonicalCartId = canonicalizeCartId(validCartId);
+        TaskAckKey ackKey = new TaskAckKey(hotelId, canonicalCartId, normalizedTaskId);
+        CompletableFuture<TaskAckResult> waiter = new CompletableFuture<>();
+        CompletableFuture<TaskAckResult> existingWaiter = pendingTaskAcks.putIfAbsent(ackKey, waiter);
+        if (existingWaiter != null) {
+            throw new TaskRejectedException(
+                    "A task request with this ID is already in progress.",
+                    "DUPLICATE_TASK",
+                    normalizedTaskId
+            );
+        }
+
+        try {
+            publishTaskRequest(
+                    hotelId,
+                    validCartId,
+                    requestedFloor,
+                    requestedRoom,
+                    taskType,
+                    normalizedTaskId
+            );
+
+            TaskAckResult outcome = waiter.get(resolveTaskAckTimeoutMs(), TimeUnit.MILLISECONDS);
+            if (outcome.rejected()) {
+                throw new TaskRejectedException(
+                        formatRefusalMessage(validCartId, outcome.reason()),
+                        outcome.reason(),
+                        normalizedTaskId
+                );
+            }
+        } catch (TimeoutException exception) {
+            throw new TaskRejectedException(
+                    "Cart " + validCartId + " did not acknowledge the task request.",
+                    "NO_ACK",
+                    normalizedTaskId
+            );
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new TaskRejectedException(
+                    "Interrupted while waiting for cart acknowledgment.",
+                    "INTERRUPTED",
+                    normalizedTaskId
+            );
+        } catch (ExecutionException exception) {
+            throw new IllegalStateException(
+                    "Failed while awaiting cart acknowledgment",
+                    exception.getCause()
+            );
+        } finally {
+            pendingTaskAcks.remove(ackKey, waiter);
+        }
+    }
+
+    private void resolvePendingTaskAck(
+            Long hotelId,
+            String canonicalCartId,
+            String taskId,
+            String taskStatus,
+            String refused) {
+
+        if (taskId == null) {
+            return;
+        }
+
+        TaskAckKey ackKey = new TaskAckKey(hotelId, canonicalCartId, taskId);
+        CompletableFuture<TaskAckResult> waiter = pendingTaskAcks.get(ackKey);
+        if (waiter == null) {
+            return;
+        }
+
+        if (refused != null) {
+            waiter.complete(new TaskAckResult(true, refused, taskStatus));
+            return;
+        }
+
+        if (taskStatus != null
+                && !taskStatus.isBlank()
+                && !"IDLE".equalsIgnoreCase(taskStatus.trim())) {
+            waiter.complete(new TaskAckResult(false, null, taskStatus.trim()));
+        }
+    }
+
+    private long resolveTaskAckTimeoutMs() {
+        if (mqttConfig != null && mqttConfig.getTaskAckTimeoutMs() > 0) {
+            return mqttConfig.getTaskAckTimeoutMs();
+        }
+        return DEFAULT_TASK_ACK_TIMEOUT_MS;
+    }
+
+    private static String validateOptionalTaskId(String taskId) {
+        String normalized = normalizeOptionalText(taskId);
+        if (normalized != null && normalized.length() > MAX_TASK_ID_LENGTH) {
+            throw new IllegalArgumentException(
+                    "taskId must be at most " + MAX_TASK_ID_LENGTH + " characters"
+            );
+        }
+        return normalized;
+    }
+
+    private static String normalizeOptionalText(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private static String normalizeRefusalReason(String value) {
+        String normalized = normalizeOptionalText(value);
+        return normalized == null ? null : normalized.toUpperCase(Locale.ROOT);
+    }
+
+    private static String formatRefusalMessage(String cartId, String reason) {
+        return switch (reason) {
+            case "BUSY" -> "Cart " + cartId + " rejected the task because it is busy.";
+            case "MAINTENANCE" -> "Cart " + cartId + " is in maintenance mode.";
+            case "NOT_READY" -> "Cart " + cartId + " is not ready to accept a task.";
+            case "UPDATING" -> "Cart " + cartId + " is updating firmware and cannot accept tasks.";
+            default -> "Cart " + cartId + " rejected the task (" + reason + ").";
+        };
+    }
+
+    private record TaskAckKey(Long hotelId, String canonicalCartId, String taskId) {
+    }
+
+    private record TaskAckResult(boolean rejected, String reason, String taskStatus) {
     }
 
     public void publishFloorUpdate(

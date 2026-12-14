@@ -296,6 +296,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (rawVal) {
             const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
             const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
+            const taskId = typeof rawVal.taskId === "string" && rawVal.taskId.trim()
+              ? rawVal.taskId.trim()
+              : undefined;
+            const refused = typeof rawVal.refused === "string" && rawVal.refused.trim()
+              ? rawVal.refused.trim().toUpperCase()
+              : undefined;
             const reqFloor =
               typeof rawVal.requestedFloor === "number"
                 ? rawVal.requestedFloor
@@ -319,6 +325,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               currentTask: taskStatus === "IDLE"
                 ? "Ready for dispatch"
                 : (taskStatus || existing?.currentTask || "Ready for dispatch"),
+              taskId,
+              refused,
               battery: typeof rawVal.battery === "number" ? rawVal.battery : (existing?.battery ?? 100),
               motion: rawVal.motion ? String(rawVal.motion).trim().toUpperCase() : (existing?.motion ?? "STATIONARY"),
               reqFloor: taskStatus === "IDLE" ? undefined : reqFloor,
@@ -361,7 +369,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!registeredIds.has(norm)) return;
 
         liveStatusByCart.set(norm, rawVal);
-        if (rawVal.taskStatus === "IDLE") idleCartNorms.add(norm);
+        const hasRefusal = typeof rawVal.refused === "string" && rawVal.refused.trim().length > 0;
+        if (rawVal.taskStatus === "IDLE" && !hasRefusal) idleCartNorms.add(norm);
       });
 
       if (idleCartNorms.size > 0) {

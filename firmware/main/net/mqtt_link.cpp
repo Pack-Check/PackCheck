@@ -10,6 +10,7 @@
 #include "core/clock.h"
 #include "logic/mqtt_topics.h"
 #include "logic/task_id.h"
+#include "logic/task_refusal.h"
 
 #include <atomic>
 #include <cstdio>
@@ -393,9 +394,19 @@ void update()
         bool event = is_task_event(st);
         if (live)            publish(st, false);
         else if (event)      queue_push(st);
-        remember_task(st);
+        char prev_task_id[logic::TASK_ID_SIZE];
+        snprintf(prev_task_id, sizeof prev_task_id, "%s",
+                 s_have_latest ? s_latest.task_id : "");
+        if (!st.refused[0]) {
+            remember_task(st);
+        }
         s_latest = st;
-        s_latest.refused[0] = 0;             // one-shot: never repeated on reconnect
+        logic::sanitize_latest_after_publish(
+                s_latest.task_id,
+                sizeof s_latest.task_id,
+                s_latest.refused,
+                s_have_latest,
+                prev_task_id);
         s_have_latest = true;
     }
     if (s_connected) {

@@ -15,6 +15,7 @@
 #include "services/floor_history.h"
 #include "ui/ui.h"
 #include "app/task.h"
+#include "logic/task_refusal.h"
 #include "net/wifi.h"
 #include "net/net_bus.h"
 #include "net/mqtt_link.h"
@@ -205,10 +206,11 @@ void report_status()
     s_sent = s;
 }
 
-// A refused request: one message with "refused", nothing repeated.
-void report_refusal(const char* why)
+// A refused request: one message with "refused" and the rejected taskId, nothing repeated.
+void report_refusal(const char* why, const char* task_id)
 {
     net_bus::Status s = build_status();
+    logic::set_refused_task_id(s.task_id, sizeof s.task_id, task_id);
     snprintf(s.refused, sizeof s.refused, "%s", why);
     net_bus::post_status(s);
     s_sent = build_status();
@@ -226,12 +228,12 @@ void request_received(const task::Info& info)
     }
     if (net_bus::ota_busy()) {
         ESP_LOGW(TAG, "Request refused: firmware update running");
-        report_refusal("UPDATING");
+        report_refusal("UPDATING", info.id);
         return;
     }
     if (s_maintenance && !task::active()) {
         ESP_LOGW(TAG, "Request refused: maintenance mode");
-        report_refusal("MAINTENANCE");
+        report_refusal("MAINTENANCE", info.id);
         return;
     }
     task::AssignResult r = task::assign(info, cart_ready());
@@ -239,7 +241,7 @@ void request_received(const task::Info& info)
         ui::show_request(to_ui(info));
         buzzer::play(buzzer::Pattern::TaskAlert);
     } else {
-        report_refusal(r == task::AssignResult::Busy ? "BUSY" : "NOT_READY");
+        report_refusal(r == task::AssignResult::Busy ? "BUSY" : "NOT_READY", info.id);
     }
 }
 

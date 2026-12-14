@@ -18,6 +18,7 @@ add_executable(firmware_host_tests
     test_calibration_rule.cpp
     test_occupancy_rule.cpp
     test_task_id.cpp
+    test_task_refusal.cpp
     test_mqtt_topics.cpp
 )
 # The same headers the firmware compiles ("logic/....h")

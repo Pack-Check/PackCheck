@@ -1,12 +1,15 @@
 package com.hotel.packcheck.mqtt;
 
 import com.hotel.packcheck.config.MqttConfig;
+import com.hotel.packcheck.dto.CartWebSocketStatus;
 import com.hotel.packcheck.entity.Cart;
 import com.hotel.packcheck.entity.Hotel;
 import com.hotel.packcheck.enums.CartMode;
 import com.hotel.packcheck.enums.TaskType;
+import com.hotel.packcheck.exception.TaskRejectedException;
 import com.hotel.packcheck.repository.CartRepository;
 import com.hotel.packcheck.service.CartFloorStateService;
+import com.hotel.packcheck.service.CartWebSocketService;
 import com.hotel.packcheck.service.FirebaseRealtimeService;
 import com.hotel.packcheck.service.FloorConfigurationService;
 import org.eclipse.paho.mqttv5.client.MqttClient;
@@ -24,16 +27,22 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -53,6 +62,9 @@ class MqttServiceRoutingTest {
     @Mock
     private CartRepository cartRepository;
 
+    @Mock
+    private CartWebSocketService cartWebSocketService;
+
     private MqttConfig mqttConfig;
     private CartFloorStateService cartFloorStateService;
     private MqttClient mqttClient;
@@ -68,6 +80,7 @@ class MqttServiceRoutingTest {
         topics.setMode("packcheck/v1/hotel/+/cart/+/mode");
         mqttConfig.setTopics(topics);
         mqttConfig.setLegacyTopicsEnabled(false);
+        mqttConfig.setTaskAckTimeoutMs(250L);
 
         cartFloorStateService = new CartFloorStateService();
         mqttClient = mock(MqttClient.class);
@@ -78,7 +91,8 @@ class MqttServiceRoutingTest {
                 new ObjectMapper(),
                 firebaseRealtimeService,
                 cartFloorStateService,
-                cartRepository
+                cartRepository,
+                cartWebSocketService
         );
         setField(service, "mqttClient", mqttClient);
 
@@ -259,6 +273,175 @@ class MqttServiceRoutingTest {
 
         service.messageArrived("packcheck/v1/cart/CRT-10/status", message(json));
         verify(firebaseRealtimeService, never()).updateCartStatus(anyLong(), eq("CRT-10"), anyMap());
+    }
+
+    @Test
+    void parsesRefusedAndTaskIdIntoFirebaseAndWebSocketAndClearsRefusalOnNextPulse() {
+        Cart cart = cart("CRT-10", 1L);
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
+                .thenReturn(Optional.of(cart));
+
+        String refusedJson = """
+                {
+                  "taskId": "task-req-42",
+                  "taskStatus": "IN_PROGRESS",
+                  "refused": "busy",
+                  "occupancy": "OCCUPIED",
+                  "motion": "MOVING",
+                  "battery": 75
+                }
+                """;
+        service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(refusedJson));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> rtdbCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(firebaseRealtimeService).updateCartStatus(eq(1L), eq("CRT-10"), rtdbCaptor.capture());
+        assertEquals("task-req-42", rtdbCaptor.getValue().get("taskId"));
+        assertEquals("BUSY", rtdbCaptor.getValue().get("refused"));
+
+        ArgumentCaptor<CartWebSocketStatus> wsCaptor = ArgumentCaptor.forClass(CartWebSocketStatus.class);
+        verify(cartWebSocketService).publishCartStatus(wsCaptor.capture());
+        assertEquals(1L, wsCaptor.getValue().getHotelId());
+        assertEquals("CRT-10", wsCaptor.getValue().getCartId());
+        assertEquals("task-req-42", wsCaptor.getValue().getTaskId());
+        assertEquals("BUSY", wsCaptor.getValue().getRefused());
+
+        String normalJson = """
+                {
+                  "taskId": "task-active-1",
+                  "taskStatus": "IN_PROGRESS",
+                  "occupancy": "OCCUPIED",
+                  "motion": "MOVING",
+                  "battery": 74
+                }
+                """;
+        service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(normalJson));
+
+        verify(firebaseRealtimeService, org.mockito.Mockito.times(2))
+                .updateCartStatus(eq(1L), eq("CRT-10"), rtdbCaptor.capture());
+        assertEquals("task-active-1", rtdbCaptor.getValue().get("taskId"));
+        assertNull(rtdbCaptor.getValue().get("refused"));
+    }
+
+    @Test
+    void dispatchTaskRequestAcknowledgesWhenMatchingTaskIdBecomesActive() throws Exception {
+        Cart cart = cart("CRT-10", 1L);
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
+                .thenReturn(Optional.of(cart));
+
+        doAnswer(invocation -> {
+            String ackPayload = """
+                    {
+                      "taskId": "task-ack-1",
+                      "taskStatus": "WAITING_FOR_ACCEPT",
+                      "occupancy": "EMPTY",
+                      "motion": "STATIONARY",
+                      "battery": 95
+                    }
+                    """;
+            service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
+            return null;
+        }).when(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        service.dispatchTaskRequest(1L, "CRT-10", 3, "301", TaskType.CHECK_IN, "task-ack-1");
+
+        ArgumentCaptor<MqttMessage> msgCaptor = ArgumentCaptor.forClass(MqttMessage.class);
+        verify(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), msgCaptor.capture());
+        var sentNode = new ObjectMapper().readTree(new String(msgCaptor.getValue().getPayload(), StandardCharsets.UTF_8));
+        assertEquals("task-ack-1", sentNode.get("taskId").asText());
+    }
+
+    @Test
+    void dispatchTaskRequestRejectsDuplicateTaskIdWithoutReplacingExistingWaiter() throws Exception {
+        mqttConfig.setTaskAckTimeoutMs(10000L);
+        Cart cart = cart("CRT-10", 1L);
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
+                .thenReturn(Optional.of(cart));
+        CountDownLatch publishStarted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            publishStarted.countDown();
+            return null;
+        }).when(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        CompletableFuture<Void> firstRequest = CompletableFuture.runAsync(
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-duplicate-1")
+        );
+
+        assertTrue(publishStarted.await(5, TimeUnit.SECONDS));
+
+        TaskRejectedException ex = assertThrows(
+                TaskRejectedException.class,
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 3, "301", TaskType.CHECK_IN, "task-duplicate-1")
+        );
+        assertEquals("DUPLICATE_TASK", ex.getReason());
+        verify(mqttClient, org.mockito.Mockito.times(1))
+                .publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        String ackPayload = """
+                {
+                  "taskId": "task-duplicate-1",
+                  "taskStatus": "WAITING_FOR_ACCEPT",
+                  "occupancy": "EMPTY",
+                  "motion": "STATIONARY",
+                  "battery": 95
+                }
+                """;
+        service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
+
+        firstRequest.get(12, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void dispatchTaskRequestThrowsTaskRejectedWhenFirmwareRefusesOrIgnoresMismatchedTaskId() throws Exception {
+        Cart cart = cart("CRT-10", 1L);
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
+                .thenReturn(Optional.of(cart));
+
+        doAnswer(invocation -> {
+            // Unrelated task status for a different taskId must not satisfy this dispatch
+            String otherPayload = """
+                    {
+                      "taskId": "other-task",
+                      "taskStatus": "IN_PROGRESS",
+                      "occupancy": "OCCUPIED",
+                      "motion": "MOVING",
+                      "battery": 80
+                    }
+                    """;
+            service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(otherPayload));
+
+            String refusedPayload = """
+                    {
+                      "taskId": "task-busy-2",
+                      "taskStatus": "IN_PROGRESS",
+                      "refused": "BUSY",
+                      "occupancy": "OCCUPIED",
+                      "motion": "MOVING",
+                      "battery": 80
+                    }
+                    """;
+            service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(refusedPayload));
+            return null;
+        }).when(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), any(MqttMessage.class));
+
+        TaskRejectedException ex = assertThrows(
+                TaskRejectedException.class,
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-busy-2")
+        );
+        assertEquals("BUSY", ex.getReason());
+        assertEquals("task-busy-2", ex.getTaskId());
+    }
+
+    @Test
+    void dispatchTaskRequestThrowsNoAckConflictWhenCartNeverResponds() {
+        mqttConfig.setTaskAckTimeoutMs(40L);
+
+        TaskRejectedException ex = assertThrows(
+                TaskRejectedException.class,
+                () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-timeout-1")
+        );
+        assertEquals("NO_ACK", ex.getReason());
+        assertEquals("task-timeout-1", ex.getTaskId());
     }
 
     private static Cart cart(String cartId, long hotelId) {

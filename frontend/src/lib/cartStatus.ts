@@ -92,11 +92,42 @@ export function extractHotelCartStatuses(
     const norm = normalizeCartId(cartId);
     if (!registeredIds.has(norm)) return;
 
+    const refusalReason =
+      typeof rawVal.refused === "string" && rawVal.refused.trim()
+        ? rawVal.refused.trim().toUpperCase()
+        : undefined;
+
     liveStatusByCart.set(norm, rawVal);
-    if (rawVal.taskStatus === "IDLE") {
+    if (rawVal.taskStatus === "IDLE" && !refusalReason) {
       idleCartNorms.add(norm);
     }
   });
 
   return { liveStatusByCart, idleCartNorms };
+}
+
+export async function extractTaskErrorMessage(
+  response: Pick<Response, "status" | "text">,
+  fallback = "Could not send the request."
+): Promise<string> {
+  const rawBody = await response.text().catch(() => "");
+  const trimmed = rawBody.trim();
+  if (trimmed) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isRecord(parsed)) {
+        const msg = parsed.message ?? parsed.error;
+        if (typeof msg === "string" && msg.trim()) {
+          return msg.trim();
+        }
+      }
+    } catch {
+      // Plain text error body from TaskController
+    }
+    return trimmed;
+  }
+  if (response.status === 409) {
+    return "Cart rejected the task request because it is busy or unavailable.";
+  }
+  return fallback;
 }

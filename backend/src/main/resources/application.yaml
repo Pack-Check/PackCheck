@@ -47,6 +47,7 @@ mqtt:
   password: ${MQTT_PASSWORD}
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
   legacy-topics-enabled: ${MQTT_LEGACY_TOPICS_ENABLED:false}
+  task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
 
   topics:
     status: packcheck/v1/hotel/+/cart/+/status
