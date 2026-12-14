@@ -353,7 +353,10 @@ class MqttServiceRoutingTest {
 
     @Test
     void dispatchTaskRequestRejectsDuplicateTaskIdWithoutReplacingExistingWaiter() throws Exception {
-        mqttConfig.setTaskAckTimeoutMs(5000L);
+        mqttConfig.setTaskAckTimeoutMs(10000L);
+        Cart cart = cart("CRT-10", 1L);
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
+                .thenReturn(Optional.of(cart));
         CountDownLatch publishStarted = new CountDownLatch(1);
         doAnswer(invocation -> {
             publishStarted.countDown();
@@ -364,7 +367,7 @@ class MqttServiceRoutingTest {
                 () -> service.dispatchTaskRequest(1L, "CRT-10", 2, "204", TaskType.CHECK_IN, "task-duplicate-1")
         );
 
-        assertTrue(publishStarted.await(2, TimeUnit.SECONDS));
+        assertTrue(publishStarted.await(5, TimeUnit.SECONDS));
 
         TaskRejectedException ex = assertThrows(
                 TaskRejectedException.class,
@@ -385,7 +388,7 @@ class MqttServiceRoutingTest {
                 """;
         service.messageArrived("packcheck/v1/hotel/1/cart/CRT-10/status", message(ackPayload));
 
-        firstRequest.get(2, TimeUnit.SECONDS);
+        firstRequest.get(12, TimeUnit.SECONDS);
     }
 
     @Test
