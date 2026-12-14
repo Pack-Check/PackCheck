@@ -15,6 +15,7 @@
 #include "services/floor_history.h"
 #include "ui/ui.h"
 #include "app/task.h"
+#include "logic/task_assignment_rule.h"
 #include "logic/task_refusal.h"
 #include "net/wifi.h"
 #include "net/net_bus.h"
@@ -226,15 +227,17 @@ void request_received(const task::Info& info)
         ESP_LOGI(TAG, "Task %s already known: duplicate ignored", info.id);
         return;
     }
-    if (net_bus::ota_busy()) {
-        ESP_LOGW(TAG, "Request refused: firmware update running");
-        report_refusal("UPDATING", info.id);
-        return;
-    }
-    if (s_maintenance && !task::active()) {
-        ESP_LOGW(TAG, "Request refused: maintenance mode");
-        report_refusal("MAINTENANCE", info.id);
-        return;
+    switch (logic::evaluate_task_assign_gate(net_bus::ota_busy(), s_maintenance)) {
+        case logic::TaskAssignGate::RefuseUpdating:
+            ESP_LOGW(TAG, "Request refused: firmware update running");
+            report_refusal("UPDATING", info.id);
+            return;
+        case logic::TaskAssignGate::RefuseMaintenance:
+            ESP_LOGW(TAG, "Request refused: maintenance mode");
+            report_refusal("MAINTENANCE", info.id);
+            return;
+        case logic::TaskAssignGate::Allow:
+            break;
     }
     task::AssignResult r = task::assign(info, cart_ready());
     if (r == task::AssignResult::Ok) {

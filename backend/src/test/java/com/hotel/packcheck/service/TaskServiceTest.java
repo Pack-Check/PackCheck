@@ -150,6 +150,32 @@ class TaskServiceTest {
     }
 
     @Test
+    void dispatchesWhenCartReturnsFromMaintenanceToActiveMode() {
+        TaskService service = taskService();
+        Hotel hotel = hotel(42L);
+        Cart cart = cart("CRT-10", 42L);
+        cart.setMode(CartMode.MAINTENANCE);
+        cart.setMode(CartMode.ACTIVE);
+
+        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
+                .thenReturn(Optional.of(cart));
+
+        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
+        req.setTaskId("task-active-again");
+
+        service.sendTaskRequest(req, hotel);
+
+        verify(mqttService).dispatchTaskRequest(
+                42L,
+                "CRT-10",
+                3,
+                "Room 301",
+                TaskType.CHECK_IN,
+                "task-active-again"
+        );
+    }
+
+    @Test
     void propagatesTaskRejectedExceptionWhenBusyCartRefusesAssignment() {
         TaskService service = taskService();
         Hotel hotel = hotel(42L);
