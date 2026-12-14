@@ -76,7 +76,7 @@ public class TaskController {
 
             return ResponseEntity
                     .status(HttpStatus.CONFLICT)
-                    .body("Task request was rejected.");
+                    .body(safeRejectionMessage(exception.getReason()));
 
         } catch (IllegalArgumentException exception) {
 
@@ -84,5 +84,19 @@ public class TaskController {
                     .status(HttpStatus.FORBIDDEN)
                     .body("Task request is not permitted.");
         }
+    }
+
+    private static String safeRejectionMessage(String reason) {
+        if (reason == null) {
+            return "Task request was rejected.";
+        }
+
+        return switch (reason) {
+            case "BUSY" -> "Cart is currently busy. Please try again shortly.";
+            case "MAINTENANCE" -> "Cart is under maintenance. Please select another cart.";
+            case "NO_ACK" -> "Cart did not respond. Please try again.";
+            case "INTERRUPTED" -> "Task request could not be completed. Please try again.";
+            default -> "Task request was rejected.";
+        };
     }
 }

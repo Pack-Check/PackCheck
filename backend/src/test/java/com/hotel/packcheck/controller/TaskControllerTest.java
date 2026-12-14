@@ -10,6 +10,8 @@ import com.hotel.packcheck.security.AdminUserDetails;
 import com.hotel.packcheck.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -63,14 +65,36 @@ class TaskControllerTest {
         verify(taskService).sendTaskRequest(req, ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel());
     }
 
-    @Test
-    void returnsConflictWhenCartIsBusyOrInMaintenance() {
+    @ParameterizedTest
+    @CsvSource({
+            "BUSY, 'Cart is currently busy. Please try again shortly.'",
+            "MAINTENANCE, 'Cart is under maintenance. Please select another cart.'",
+            "NO_ACK, 'Cart did not respond. Please try again.'",
+            "INTERRUPTED, 'Task request could not be completed. Please try again.'"
+    })
+    void returnsConflictWithSafeMessageForKnownRejectionReason(String reason, String expectedMessage) {
         TaskController controller = new TaskController(taskService);
         Authentication auth = adminAuth(1L);
         Hotel hotel = ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel();
         TaskRequest req = request("CRT-10", TaskType.CHECK_IN);
 
-        doThrow(new TaskRejectedException("Cart CRT-10 rejected the task because it is busy.", "BUSY", "t-1"))
+        doThrow(new TaskRejectedException("Internal details must not be exposed.", reason, "t-1"))
+                .when(taskService).sendTaskRequest(req, hotel);
+
+        ResponseEntity<String> response = controller.createTask(auth, req);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(expectedMessage, response.getBody());
+    }
+
+    @Test
+    void returnsGenericMessageForUnknownRejectionReason() {
+        TaskController controller = new TaskController(taskService);
+        Authentication auth = adminAuth(1L);
+        Hotel hotel = ((AdminUserDetails) auth.getPrincipal()).getAdmin().getHotel();
+        TaskRequest req = request("CRT-10", TaskType.CHECK_IN);
+
+        doThrow(new TaskRejectedException("Internal details must not be exposed.", "UNRECOGNIZED", "t-1"))
                 .when(taskService).sendTaskRequest(req, hotel);
 
         ResponseEntity<String> response = controller.createTask(auth, req);
