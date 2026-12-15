@@ -24,9 +24,7 @@ export interface Floor {
 export interface Manager {
   id: string; // e.g. BH001
   name?: string;
-  phoneNumber?: string;
   status: 'Active' | 'Inactive';
-  passwordText: string;
 }
 
 export enum RequestStage {
@@ -110,12 +108,6 @@ export interface HotelConfig {
   isConfigured: boolean;
 }
 
-export interface AdminCredentials {
-  email: string;
-  passwordText: string;
-  name: string;
-}
-
 // Clean empty config — all new accounts start here
 const EMPTY_CONFIG: HotelConfig = {
   hotelName: "",
@@ -164,9 +156,7 @@ function normalizeManager(manager: Partial<Manager>): Manager {
   return {
     id: manager.id || "BH001",
     name: manager.name || "Bellboy Head",
-    phoneNumber: manager.phoneNumber || "",
     status: legacyStatus === "Inactive" || legacyStatus === "Disabled" ? "Inactive" : "Active",
-    passwordText: manager.passwordText || "",
   };
 }
 
@@ -207,25 +197,6 @@ function normalizeRequest(request: Partial<OperationalRequest> & { status?: stri
     requestType: request.requestType || request.title || "",
     miniBar: request.miniBar || "",
   };
-}
-
-// ─── Admin Credentials ────────────────────────────────────────────────────────
-
-export function saveAdminCredentials(email: string, password: string, name: string): void {
-  if (typeof window === "undefined") return;
-  const creds: AdminCredentials = { email: email.toLowerCase().trim(), passwordText: password, name };
-  localStorage.setItem("admin_credentials", JSON.stringify(creds));
-}
-
-export function getAdminCredentials(): AdminCredentials | null {
-  if (typeof window === "undefined") return null;
-  const data = localStorage.getItem("admin_credentials");
-  if (!data) return null;
-  try {
-    return JSON.parse(data) as AdminCredentials;
-  } catch {
-    return null;
-  }
 }
 
 export interface HotelCacheScope {
@@ -312,6 +283,30 @@ function isWritingActiveScope(scopeKey: string): boolean {
   return activeKey !== null && activeKey === scopeKey;
 }
 
+function sanitizeStoredManagerCaches() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("admin_credentials");
+
+  const keysToSanitize: string[] = ["hotel_managers"];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(SCOPED_CACHE_PREFIX) && key.endsWith(":managers")) {
+      keysToSanitize.push(key);
+    }
+  }
+
+  keysToSanitize.forEach((key) => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const parsed = safeParseJson<Partial<Manager>[]>(raw);
+    if (!Array.isArray(parsed)) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(parsed.map(normalizeManager)));
+  });
+}
+
 // ─── Hotel Config ─────────────────────────────────────────────────────────────
 
 export function getHotelConfig(scope?: HotelCacheScope): HotelConfig {
@@ -378,9 +373,10 @@ export function saveManagers(managers: Manager[], scope?: HotelCacheScope) {
   if (typeof window === "undefined") return;
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return;
-  localStorage.setItem(scopedCacheKey(scopeKey, "managers"), JSON.stringify(managers));
+  const sanitized = managers.map(normalizeManager);
+  localStorage.setItem(scopedCacheKey(scopeKey, "managers"), JSON.stringify(sanitized));
   if (isWritingActiveScope(scopeKey)) {
-    localStorage.setItem("hotel_managers", JSON.stringify(managers));
+    localStorage.setItem("hotel_managers", JSON.stringify(sanitized));
   }
 }
 
@@ -474,9 +470,10 @@ export function saveRequests(requests: OperationalRequest[], scope?: HotelCacheS
   if (typeof window === "undefined") return;
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return;
-  localStorage.setItem(scopedCacheKey(scopeKey, "requests"), JSON.stringify(requests));
+  const sanitized = requests.map(normalizeRequest);
+  localStorage.setItem(scopedCacheKey(scopeKey, "requests"), JSON.stringify(sanitized));
   if (isWritingActiveScope(scopeKey)) {
-    localStorage.setItem("hotel_requests", JSON.stringify(requests));
+    localStorage.setItem("hotel_requests", JSON.stringify(sanitized));
   }
 }
 
@@ -487,8 +484,13 @@ export function clearActiveOperationalKeys() {
   ACTIVE_OPERATIONAL_KEYS.forEach((k) => localStorage.removeItem(k));
 }
 
+export function sanitizeSensitiveCache() {
+  sanitizeStoredManagerCaches();
+}
+
 export function clearOperationalCache() {
   if (typeof window === "undefined") return;
+  sanitizeStoredManagerCaches();
   clearActiveOperationalKeys();
   localStorage.removeItem("pack_check_user");
   localStorage.removeItem("pack_check_hotel_id");
@@ -498,7 +500,6 @@ export function clearOperationalCache() {
 export function clearAllData() {
   if (typeof window === "undefined") return;
   clearOperationalCache();
-  localStorage.removeItem("admin_credentials");
   const keysToRemove: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);

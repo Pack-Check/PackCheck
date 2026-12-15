@@ -22,6 +22,7 @@ import {
   getNextRequestStage,
   clearActiveOperationalKeys,
   clearOperationalCache,
+  sanitizeSensitiveCache,
   isSameHotelScope,
   type HotelCacheScope
 } from "@/lib/mockDb";
@@ -68,12 +69,11 @@ interface AuthContextType {
 
   // Managers Operations
   managers: Manager[];
-  createManager: (managerId: string, password: string, name?: string) => Manager;
-  editManager: (id: string, managerId: string, password: string) => void;
+  createManager: (managerId: string, name?: string) => Manager;
+  editManager: (id: string, managerId: string) => void;
   disableManager: (id: string) => void;
   enableManager: (id: string) => void;
   deleteManager: (id: string) => void;
-  resetManagerPassword: (id: string, password?: string) => string;
 
   // Requests & Notifications Operations
   requests: OperationalRequest[];
@@ -156,6 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Load operational data and authentication on mount
   useEffect(() => {
     const loadStoredState = window.setTimeout(() => {
+      sanitizeSensitiveCache();
       // 1. Auth check
       const storedUser = localStorage.getItem("pack_check_user");
       let parsedUser: User | null = null;
@@ -169,7 +170,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!parsedUser) {
-        clearActiveOperationalKeys();
+        clearOperationalCache();
         setHotelConfigState(DEFAULT_CONFIG);
         setCartsState([]);
         setFloorsState([]);
@@ -476,7 +477,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (typeof window !== "undefined") {
-      localStorage.setItem("pack_check_user", JSON.stringify(newUser));
+      localStorage.setItem("pack_check_user", JSON.stringify({
+        id: newUser.id,
+        name: newUser.name,
+        role: newUser.role,
+      }));
       if (effectiveHotelId !== undefined) {
         localStorage.setItem("pack_check_hotel_id", String(effectiveHotelId));
       } else {
@@ -677,14 +682,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Managers Operations
-  const createManager = (managerId: string, password: string, name?: string) => {
+  const createManager = (managerId: string, name?: string) => {
     const normalizedId = managerId.trim();
     const newManager: Manager = {
       id: normalizedId,
       name: name || "Bellboy Head",
-      phoneNumber: "",
       status: "Active",
-      passwordText: password
     };
 
     const updated = managers.some((manager) => manager.id === normalizedId)
@@ -695,13 +698,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return newManager;
   };
 
-  const editManager = (id: string, managerId: string, password: string) => {
+  const editManager = (id: string, managerId: string) => {
     const normalizedId = managerId.trim();
-    const updated = managers.map(m => (
-      m.id === id
-        ? { ...m, id: normalizedId, passwordText: password }
-        : m
-    ));
+    const updated = managers.map(m => (m.id === id ? { ...m, id: normalizedId } : m));
     setManagersState(updated);
     saveManagers(updated);
   };
@@ -722,21 +721,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const updated = managers.filter(m => m.id !== id);
     setManagersState(updated);
     saveManagers(updated);
-  };
-
-  const resetManagerPassword = (id: string, password?: string) => {
-    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-    let newPass = password || "";
-    if (!newPass) {
-      for (let i = 0; i < 8; i++) {
-        newPass += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-    }
-
-    const updated = managers.map(m => (m.id === id ? { ...m, passwordText: newPass } : m));
-    setManagersState(updated);
-    saveManagers(updated);
-    return newPass;
   };
 
   // Requests Operations
@@ -1012,7 +996,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         disableManager,
         enableManager,
         deleteManager,
-        resetManagerPassword,
 
         // Requests Operations
         requests,

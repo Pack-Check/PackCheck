@@ -97,31 +97,39 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
       },
     ]);
     saveFloors([{ id: "FLR-3", floorNumber: 3 }]);
-    saveManagers([
-      {
-        id: "BBH-A01",
-        name: "Alpha Lead",
-        status: "Active",
-        passwordText: "secret",
-      },
-    ]);
-    saveRequests([
-      {
-        id: "REQ-A1",
-        managerId: "BBH-A01",
-        managerName: "Alpha Lead",
-        title: "Alpha Request",
-        description: "Floor 3, Room 301",
-        status: "Pending",
-        date: "2026-12-15 10:00",
-        floor: 3,
-        cartId: "CRT-01",
-        reason: "Luggage",
-        actionState: "Sent",
-        reqFloor: 3,
-        reqRoom: "301",
-      },
-    ]);
+    const managerWithSecrets = {
+      id: "BBH-A01",
+      name: "Alpha Lead",
+      status: "Active" as const,
+      passwordText: "manager-password",
+      phoneNumber: "+1-555-0100",
+    };
+    saveManagers([managerWithSecrets]);
+    const requestWithSecrets = {
+      id: "REQ-A1",
+      managerId: "BBH-A01",
+      managerName: "Alpha Lead",
+      title: "Alpha Request",
+      description: "Floor 3, Room 301",
+      status: "Pending" as const,
+      date: "2026-12-15 10:00",
+      floor: 3,
+      cartId: "CRT-01",
+      reason: "Luggage",
+      actionState: "Sent" as const,
+      reqFloor: 3,
+      reqRoom: "301",
+      password: "request-password",
+      phoneNumber: "+1-555-0101",
+    };
+    saveRequests([requestWithSecrets]);
+
+    const cachedManager = localStorage.getItem("packcheck_cache:hotel:1:managers") || "";
+    const cachedRequest = localStorage.getItem("packcheck_cache:hotel:1:requests") || "";
+    expect(cachedManager).not.toContain("manager-password");
+    expect(cachedManager).not.toContain("+1-555-0100");
+    expect(cachedRequest).not.toContain("request-password");
+    expect(cachedRequest).not.toContain("+1-555-0101");
 
     // Switch active session to Hotel B
     localStorage.setItem("pack_check_hotel_id", "2");
@@ -135,7 +143,9 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
 
     // Switching back to Hotel A reads only Hotel A's scoped data
     expect(getCarts(hotelA).map((c) => c.id)).toEqual(["CRT-01"]);
-    expect(getManagers(hotelA).map((m) => m.id)).toEqual(["BBH-A01"]);
+    expect(getManagers(hotelA)).toEqual([
+      { id: "BBH-A01", name: "Alpha Lead", status: "Active" },
+    ]);
     expect(getRequests(hotelA).map((r) => r.id)).toEqual(["REQ-A1"]);
     expect(getCarts(hotelB)).toEqual([]);
     expect(isSameHotelScope(hotelA, hotelB)).toBe(false);
@@ -146,6 +156,10 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     localStorage.setItem("pack_check_hotel_id", "1");
     localStorage.setItem("pack_check_hotel_name", "Alpha Hotel");
     localStorage.setItem("pack_check_user", JSON.stringify({ id: "a@h.com", name: "Admin", role: "admin" }));
+    localStorage.setItem("admin_credentials", JSON.stringify({ email: "admin@example.com", passwordText: "admin-password" }));
+    localStorage.setItem("packcheck_cache:hotel:1:managers", JSON.stringify([
+      { id: "BBH-A01", name: "Alpha Lead", status: "Active", passwordText: "legacy-password", phoneNumber: "+1-555-0100" },
+    ]));
     saveCarts([
       {
         id: "CRT-01",
@@ -168,6 +182,9 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     expect(localStorage.getItem("pack_check_hotel_id")).toBeNull();
     expect(localStorage.getItem("pack_check_hotel_name")).toBeNull();
     expect(localStorage.getItem("pack_check_user")).toBeNull();
+    expect(localStorage.getItem("admin_credentials")).toBeNull();
+    expect(localStorage.getItem("packcheck_cache:hotel:1:managers")).not.toContain("legacy-password");
+    expect(localStorage.getItem("packcheck_cache:hotel:1:managers")).not.toContain("+1-555-0100");
     expect(getCarts()).toEqual([]);
     expect(getFloors()).toEqual([]);
   });
@@ -226,5 +243,7 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     expect(authContext).toMatch(/reconcileSyncedCarts\(/);
     expect(authContext).not.toMatch(/DEFAULT_ROYAL_RITIS_HOTEL_DATA/);
     expect(loginForm).not.toMatch(/updateHotelConfig\(/);
+    expect(loginForm).not.toMatch(/passwordText/);
+    expect(loginForm).not.toMatch(/getAdminCredentials|getManagers/);
   });
 });

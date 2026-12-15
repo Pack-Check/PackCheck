@@ -1674,7 +1674,7 @@ function ManagerAdministrationPage({
 }: {
   managers: Manager[];
   hotelName: string;
-  createManager: (managerId: string, password: string, name?: string) => Manager;
+  createManager: (managerId: string, name?: string) => Manager;
   disableManager: (id: string) => void;
   enableManager: (id: string) => void;
   deleteManager: (id: string) => void;
@@ -1683,7 +1683,6 @@ function ManagerAdministrationPage({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [showAddForm, setShowAddForm] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
 
   const handleDeleteManager = async (loginId: string) => {
     try {
@@ -1725,7 +1724,7 @@ function ManagerAdministrationPage({
 
       if (response.ok) {
         const data = await response.json();
-        createManager(data.loginId, data.password);
+        createManager(data.loginId);
         toast.success(`Bellboy Head added.`, { description: `UID: ${data.loginId} · Password: ${data.password}` });
         setShowAddForm(false);
       } else {
@@ -1737,10 +1736,6 @@ function ManagerAdministrationPage({
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const togglePassword = (id: string) => {
-    setVisiblePasswords(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   const copyToClipboard = (text: string, label: string) => {
@@ -1812,7 +1807,6 @@ function ManagerAdministrationPage({
           <tr>
             <th>Bellboy Head</th>
             <th>UID</th>
-            <th>Password</th>
             <th>Status</th>
             <th className="text-center">Actions</th>
           </tr>
@@ -1820,7 +1814,7 @@ function ManagerAdministrationPage({
         <tbody>
           {filteredAndSorted.length === 0 ? (
             <tr>
-              <td colSpan={5} className="px-6 py-16 text-center">
+              <td colSpan={4} className="px-6 py-16 text-center">
                 <p className="text-sm" style={{ color: "var(--lux-text-faint)" }}>No bellboy heads found.</p>
               </td>
             </tr>
@@ -1847,9 +1841,6 @@ function ManagerAdministrationPage({
                       <span className="text-sm font-medium" style={{ color: "var(--lux-text-primary)" }}>
                         {manager.name || "Unnamed"}
                       </span>
-                      <span className="text-[10px]" style={{ color: "var(--lux-text-faint)" }}>
-                        {manager.phoneNumber || "No phone"}
-                      </span>
                     </div>
                   </div>
                 </td>
@@ -1861,29 +1852,6 @@ function ManagerAdministrationPage({
                       className="p-1 transition-colors hover:opacity-70"
                       style={{ color: "var(--lux-text-faint)" }}
                       title="Copy UID"
-                    >
-                      <Copy className="h-3 w-3" strokeWidth={1.5} />
-                    </button>
-                  </div>
-                </td>
-                <td>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-mono" style={{ color: "var(--lux-text-secondary)" }}>
-                      {visiblePasswords[manager.id] ? manager.passwordText : "••••••"}
-                    </span>
-                    <button
-                      onClick={() => togglePassword(manager.id)}
-                      className="p-1 transition-colors hover:opacity-70"
-                      style={{ color: "var(--lux-text-faint)" }}
-                      title={visiblePasswords[manager.id] ? "Hide password" : "Show password"}
-                    >
-                      {visiblePasswords[manager.id] ? <EyeOff className="h-3 w-3" strokeWidth={1.5} /> : <Eye className="h-3 w-3" strokeWidth={1.5} />}
-                    </button>
-                    <button
-                      onClick={() => copyToClipboard(manager.passwordText, "Password")}
-                      className="p-1 transition-colors hover:opacity-70"
-                      style={{ color: "var(--lux-text-faint)" }}
-                      title="Copy password"
                     >
                       <Copy className="h-3 w-3" strokeWidth={1.5} />
                     </button>
@@ -1915,22 +1883,6 @@ function ManagerAdministrationPage({
                           >
                             <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                             Copy UID
-                          </button>
-                          <button
-                            onClick={() => { copyToClipboard(manager.passwordText, "Password"); setOpenMenuId(null); }}
-                            className="w-full flex items-center gap-3 px-4 py-3 text-[10px] uppercase tracking-[0.18em] transition-colors hover:opacity-70"
-                            style={{ color: "var(--lux-text-secondary)" }}
-                          >
-                            <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                            Copy Password
-                          </button>
-                          <button
-                            onClick={() => { togglePassword(manager.id); setOpenMenuId(null); }}
-                            className="w-full flex items-center gap-3 px-4 py-3 text-[10px] uppercase tracking-[0.18em] transition-colors hover:opacity-70"
-                            style={{ color: "var(--lux-gold)" }}
-                          >
-                            {visiblePasswords[manager.id] ? <EyeOff className="h-3.5 w-3.5" strokeWidth={1.5} /> : <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />}
-                            {visiblePasswords[manager.id] ? "Hide Password" : "Check Password"}
                           </button>
                           <div className="h-px my-1" style={{ backgroundColor: "var(--lux-border-subtle)" }} />
                           {manager.status === "Active" ? (

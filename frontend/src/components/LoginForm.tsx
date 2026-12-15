@@ -5,7 +5,6 @@ import { Eye, EyeOff, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { getManagers, getAdminCredentials } from "@/lib/mockDb";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 interface LoginFormProps {
@@ -92,17 +91,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           verificationError = errorData?.message || "Invalid admin credentials.";
         }
       } catch {
-        // Only allow local admin if credentials exist in mockDb and strictly match
-        const storedAdmin = getAdminCredentials();
-        if (storedAdmin && storedAdmin.email.toLowerCase() === emailOrId.trim().toLowerCase()) {
-          if (storedAdmin.passwordText === password) {
-            verifiedName = storedAdmin.name || "Administrator";
-          } else {
-            verificationError = "Invalid admin credentials.";
-          }
-        } else {
-          verificationError = "Unable to connect to authentication server. Please verify your connection.";
-        }
+        verificationError = "Unable to connect to authentication server. Please verify your connection.";
       }
     } else {
       try {
@@ -139,20 +128,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           verificationError = errorData?.message || "Invalid Bellboy Head credentials.";
         }
       } catch {
-        // Only allow local manager if account exists in mockDb and strictly matches
-        const managersList = getManagers();
-        const matchedManager = managersList.find(m => m.id.toLowerCase() === emailOrId.trim().toLowerCase());
-        if (matchedManager) {
-          if (matchedManager.status === "Inactive") {
-            verificationError = "This Bellboy Head account has been disabled.";
-          } else if (matchedManager.passwordText === password) {
-            verifiedName = matchedManager.name || matchedManager.id;
-          } else {
-            verificationError = "Invalid Bellboy Head credentials.";
-          }
-        } else {
-          verificationError = "Unable to connect to authentication server. Please verify your connection.";
-        }
+        verificationError = "Unable to connect to authentication server. Please verify your connection.";
       }
     }
 
