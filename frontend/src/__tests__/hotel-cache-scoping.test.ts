@@ -97,15 +97,14 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
       },
     ]);
     saveFloors([{ id: "FLR-3", floorNumber: 3 }]);
-    const managerWithSecrets = {
+    const managerRecordWithExtraField = {
       id: "BBH-A01",
       name: "Alpha Lead",
       status: "Active" as const,
-      passwordText: "manager-password",
-      phoneNumber: "+1-555-0100",
+      extraField: "manager-extra-data",
     };
-    saveManagers([managerWithSecrets]);
-    const requestWithSecrets = {
+    saveManagers([managerRecordWithExtraField]);
+    const requestRecordWithExtraField = {
       id: "REQ-A1",
       managerId: "BBH-A01",
       managerName: "Alpha Lead",
@@ -119,17 +118,14 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
       actionState: "Sent" as const,
       reqFloor: 3,
       reqRoom: "301",
-      password: "request-password",
-      phoneNumber: "+1-555-0101",
+      extraField: "request-extra-data",
     };
-    saveRequests([requestWithSecrets]);
+    saveRequests([requestRecordWithExtraField]);
 
     const cachedManager = localStorage.getItem("packcheck_cache:hotel:1:managers") || "";
     const cachedRequest = localStorage.getItem("packcheck_cache:hotel:1:requests") || "";
-    expect(cachedManager).not.toContain("manager-password");
-    expect(cachedManager).not.toContain("+1-555-0100");
-    expect(cachedRequest).not.toContain("request-password");
-    expect(cachedRequest).not.toContain("+1-555-0101");
+    expect(cachedManager).not.toContain("manager-extra-data");
+    expect(cachedRequest).not.toContain("request-extra-data");
 
     // Switch active session to Hotel B
     localStorage.setItem("pack_check_hotel_id", "2");
