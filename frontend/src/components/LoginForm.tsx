@@ -14,7 +14,7 @@ interface LoginFormProps {
 }
 
 export default function LoginForm({ role, onSuccess }: LoginFormProps) {
-  const { login, hotelConfig, updateHotelConfig } = useAuth();
+  const { login } = useAuth();
   const [emailOrId, setEmailOrId] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -78,19 +78,14 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           if (parsedHotelId !== undefined) {
             verifiedHotelId = parsedHotelId;
             localStorage.setItem("pack_check_hotel_id", String(parsedHotelId));
+          } else {
+            localStorage.removeItem("pack_check_hotel_id");
           }
-          if (data.hotelName || parsedHotelId !== undefined) {
-            verifiedHotelName = data.hotelName || "";
-            if (data.hotelName) {
-              localStorage.setItem("pack_check_hotel_name", data.hotelName);
-            }
-            updateHotelConfig({ 
-              ...hotelConfig, 
-              ...(parsedHotelId !== undefined ? { hotelId: parsedHotelId } : {}),
-              ...(data.hotelName ? { hotelName: data.hotelName } : {}),
-              setupCompleted: true,
-              isConfigured: true
-            });
+          if (data.hotelName) {
+            verifiedHotelName = data.hotelName;
+            localStorage.setItem("pack_check_hotel_name", data.hotelName);
+          } else if (parsedHotelId !== undefined) {
+            localStorage.removeItem("pack_check_hotel_name");
           }
         } else {
           const errorData = await response.json().catch(() => null);
@@ -130,19 +125,14 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
           if (parsedHotelId !== undefined) {
             verifiedHotelId = parsedHotelId;
             localStorage.setItem("pack_check_hotel_id", String(parsedHotelId));
+          } else {
+            localStorage.removeItem("pack_check_hotel_id");
           }
-          if (data.hotelName || parsedHotelId !== undefined) {
-            verifiedHotelName = data.hotelName || "";
-            if (data.hotelName) {
-              localStorage.setItem("pack_check_hotel_name", data.hotelName);
-            }
-            updateHotelConfig({ 
-              ...hotelConfig, 
-              ...(parsedHotelId !== undefined ? { hotelId: parsedHotelId } : {}),
-              ...(data.hotelName ? { hotelName: data.hotelName } : {}),
-              setupCompleted: true,
-              isConfigured: true
-            });
+          if (data.hotelName) {
+            verifiedHotelName = data.hotelName;
+            localStorage.setItem("pack_check_hotel_name", data.hotelName);
+          } else if (parsedHotelId !== undefined) {
+            localStorage.removeItem("pack_check_hotel_name");
           }
         } else {
           const errorData = await response.json().catch(() => null);
