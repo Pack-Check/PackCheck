@@ -549,15 +549,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Hotel Setup
   const setupHotel = (profile: Pick<HotelConfig, "hotelName" | "city" | "state" | "country" | "areaCode">, floorsCount: number) => {
     const cartsCount = 0;
+    const setupScope: HotelCacheScope = {
+      hotelId: resolveCurrentHotelId(),
+      hotelName: profile.hotelName,
+    };
     const newConfig: HotelConfig = {
       ...profile,
+      ...(setupScope.hotelId !== undefined ? { hotelId: setupScope.hotelId } : {}),
       floorsCount,
       cartsCount,
       setupCompleted: true,
       isConfigured: true
     };
     setHotelConfigState(newConfig);
-    saveHotelConfig(newConfig);
+    saveHotelConfig(newConfig, setupScope);
 
     // Automatically seed floors based on floorsCount
     const newFloors: Floor[] = [];

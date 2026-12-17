@@ -180,7 +180,11 @@ describe("3.5 — Bellboy Head login authenticates through the backend", () => {
 describe("3.6 — Hotel setup wizard persists to localStorage", () => {
   it("AuthContext.tsx setupHotel() calls saveHotelConfig", () => {
     const ctx = read(src("context", "AuthContext.tsx"));
-    expect(ctx).toMatch(/saveHotelConfig\(/);
+    const setupHotel = ctx.slice(ctx.indexOf("const setupHotel = "), ctx.indexOf("const updateHotelConfig = "));
+    expect(setupHotel).toMatch(/const setupScope: HotelCacheScope/);
+    expect(setupHotel).toMatch(/hotelId: resolveCurrentHotelId\(\)/);
+    expect(setupHotel).toMatch(/hotelId: setupScope\.hotelId/);
+    expect(setupHotel).toMatch(/saveHotelConfig\(newConfig,\s*setupScope\)/);
     expect(ctx).toMatch(/const setupHotel = /);
   });
 
