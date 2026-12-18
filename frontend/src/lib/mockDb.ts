@@ -283,6 +283,42 @@ function isWritingActiveScope(scopeKey: string): boolean {
   return activeKey !== null && activeKey === scopeKey;
 }
 
+function legacyCacheBelongsToActiveScope(scopeKey: string): boolean {
+  if (!isWritingActiveScope(scopeKey)) return false;
+
+  const legacyConfig = safeParseJson<Partial<HotelConfig>>(localStorage.getItem("hotel_config"));
+  if (!legacyConfig) return true;
+
+  const legacyHotelId = parsePositiveId(legacyConfig.hotelId);
+  const activeScope = readActiveScopeFromStorage();
+  const activeHotelId = parsePositiveId(activeScope.hotelId);
+  if (legacyHotelId !== undefined && activeHotelId !== undefined) {
+    return legacyHotelId === activeHotelId;
+  }
+
+  const legacyHotelName = typeof legacyConfig.hotelName === "string" ? legacyConfig.hotelName.trim() : "";
+  const activeHotelName = typeof activeScope.hotelName === "string" ? activeScope.hotelName.trim() : "";
+  if (legacyHotelName && activeHotelName) {
+    return legacyHotelName.toLowerCase() === activeHotelName.toLowerCase();
+  }
+
+  return true;
+}
+
+function getScopedCacheRaw(
+  scopeKey: string,
+  resource: "config" | "managers" | "carts" | "floors" | "requests"
+): string | null {
+  const scopedKey = scopedCacheKey(scopeKey, resource);
+  const scopedValue = localStorage.getItem(scopedKey);
+  if (scopedValue !== null) return scopedValue;
+  if (!legacyCacheBelongsToActiveScope(scopeKey)) return null;
+
+  const legacyKey = `hotel_${resource}`;
+  const legacyValue = localStorage.getItem(legacyKey);
+  return legacyValue;
+}
+
 function sanitizeStoredManagerCaches() {
   if (typeof window === "undefined") return;
   localStorage.removeItem("admin_credentials");
@@ -314,19 +350,19 @@ export function getHotelConfig(scope?: HotelCacheScope): HotelConfig {
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return EMPTY_CONFIG;
 
-  const raw = localStorage.getItem(scopedCacheKey(scopeKey, "config"));
+  const raw = getScopedCacheRaw(scopeKey, "config");
   const parsed = safeParseJson<Partial<HotelConfig>>(raw);
   if (!parsed) {
     const empty = { ...EMPTY_CONFIG };
     localStorage.setItem(scopedCacheKey(scopeKey, "config"), JSON.stringify(empty));
-    if (isWritingActiveScope(scopeKey)) {
+    if (legacyCacheBelongsToActiveScope(scopeKey)) {
       localStorage.setItem("hotel_config", JSON.stringify(empty));
     }
     return empty;
   }
   const normalized = normalizeConfig(parsed);
   localStorage.setItem(scopedCacheKey(scopeKey, "config"), JSON.stringify(normalized));
-  if (isWritingActiveScope(scopeKey)) {
+  if (legacyCacheBelongsToActiveScope(scopeKey)) {
     localStorage.setItem("hotel_config", JSON.stringify(normalized));
   }
   return normalized;
@@ -353,17 +389,17 @@ export function getManagers(scope?: HotelCacheScope): Manager[] {
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return [];
 
-  const parsed = safeParseJson<Partial<Manager>[]>(localStorage.getItem(scopedCacheKey(scopeKey, "managers")));
+  const parsed = safeParseJson<Partial<Manager>[]>(getScopedCacheRaw(scopeKey, "managers"));
   if (!Array.isArray(parsed)) {
     localStorage.setItem(scopedCacheKey(scopeKey, "managers"), JSON.stringify([]));
-    if (isWritingActiveScope(scopeKey)) {
+    if (legacyCacheBelongsToActiveScope(scopeKey)) {
       localStorage.setItem("hotel_managers", JSON.stringify([]));
     }
     return [];
   }
   const normalized = parsed.map(normalizeManager);
   localStorage.setItem(scopedCacheKey(scopeKey, "managers"), JSON.stringify(normalized));
-  if (isWritingActiveScope(scopeKey)) {
+  if (legacyCacheBelongsToActiveScope(scopeKey)) {
     localStorage.setItem("hotel_managers", JSON.stringify(normalized));
   }
   return normalized;
@@ -387,17 +423,17 @@ export function getCarts(scope?: HotelCacheScope): Cart[] {
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return [];
 
-  const parsed = safeParseJson<Partial<Cart>[]>(localStorage.getItem(scopedCacheKey(scopeKey, "carts")));
+  const parsed = safeParseJson<Partial<Cart>[]>(getScopedCacheRaw(scopeKey, "carts"));
   if (!Array.isArray(parsed)) {
     localStorage.setItem(scopedCacheKey(scopeKey, "carts"), JSON.stringify([]));
-    if (isWritingActiveScope(scopeKey)) {
+    if (legacyCacheBelongsToActiveScope(scopeKey)) {
       localStorage.setItem("hotel_carts", JSON.stringify([]));
     }
     return [];
   }
   const normalized = parsed.map(normalizeCart);
   localStorage.setItem(scopedCacheKey(scopeKey, "carts"), JSON.stringify(normalized));
-  if (isWritingActiveScope(scopeKey)) {
+  if (legacyCacheBelongsToActiveScope(scopeKey)) {
     localStorage.setItem("hotel_carts", JSON.stringify(normalized));
   }
   return normalized;
@@ -420,14 +456,15 @@ export function getFloors(scope?: HotelCacheScope): Floor[] {
   const scopeKey = resolveHotelScopeKey(scope);
   if (!scopeKey) return [];
 
-  const parsed = safeParseJson<Floor[]>(localStorage.getItem(scopedCacheKey(scopeKey, "floors")));
+  const parsed = safeParseJson<Floor[]>(getScopedCacheRaw(scopeKey, "floors"));
   if (!Array.isArray(parsed)) {
     localStorage.setItem(scopedCacheKey(scopeKey, "floors"), JSON.stringify([]));
-    if (isWritingActiveScope(scopeKey)) {
+    if (legacyCacheBelongsToActiveScope(scopeKey)) {
       localStorage.setItem("hotel_floors", JSON.stringify([]));
     }
     return [];
   }
+  localStorage.setItem(scopedCacheKey(scopeKey, "floors"), JSON.stringify(parsed));
   return parsed;
 }
 
@@ -449,18 +486,18 @@ export function getRequests(scope?: HotelCacheScope): OperationalRequest[] {
   if (!scopeKey) return [];
 
   const parsed = safeParseJson<Array<Partial<OperationalRequest> & { status?: string }>>(
-    localStorage.getItem(scopedCacheKey(scopeKey, "requests"))
+    getScopedCacheRaw(scopeKey, "requests")
   );
   if (!Array.isArray(parsed)) {
     localStorage.setItem(scopedCacheKey(scopeKey, "requests"), JSON.stringify([]));
-    if (isWritingActiveScope(scopeKey)) {
+    if (legacyCacheBelongsToActiveScope(scopeKey)) {
       localStorage.setItem("hotel_requests", JSON.stringify([]));
     }
     return [];
   }
   const normalized = parsed.map(normalizeRequest);
   localStorage.setItem(scopedCacheKey(scopeKey, "requests"), JSON.stringify(normalized));
-  if (isWritingActiveScope(scopeKey)) {
+  if (legacyCacheBelongsToActiveScope(scopeKey)) {
     localStorage.setItem("hotel_requests", JSON.stringify(normalized));
   }
   return normalized;

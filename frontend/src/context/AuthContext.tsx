@@ -286,7 +286,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const abortController = new AbortController();
     let registeredCarts: Array<{ cartId: string; mode?: string }> = [];
     let registeredCartsLoaded = false;
-    let replaceStaleCartsOnSync = true;
     let latestCartStatusSnapshot: Record<string, unknown> = {};
     const liveStatusByCart = new Map<string, Record<string, unknown>>();
     const normalizeCartId = (value?: string) =>
@@ -306,14 +305,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const reconcileRegisteredCarts = () => {
       if (!registeredCartsLoaded) return;
       setCartsState((prev) => {
-        const allowExistingFallback = !replaceStaleCartsOnSync;
         const reconciled = reconcileSyncedCarts(
           registeredCarts,
           liveStatusByCart,
           prev,
-          allowExistingFallback
+          true
         );
-        replaceStaleCartsOnSync = false;
         saveCarts(reconciled, activeScope);
         return reconciled;
       });

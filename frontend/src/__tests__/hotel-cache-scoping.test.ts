@@ -148,6 +148,82 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     expect(isSameHotelScope(hotelA, { hotelId: 1, hotelName: "Alpha Hotel" })).toBe(true);
   });
 
+  it("migrates legacy operational cache only into the matching active hotel scope", () => {
+    const activeHotel = { hotelId: 7, hotelName: "Legacy Hotel" };
+    localStorage.setItem("pack_check_hotel_id", "7");
+    localStorage.setItem("pack_check_hotel_name", "Legacy Hotel");
+    localStorage.setItem("hotel_config", JSON.stringify({
+      hotelId: 7,
+      hotelName: "Legacy Hotel",
+      city: "Pune",
+      state: "MH",
+      country: "IN",
+      areaCode: "411001",
+      floorsCount: 1,
+      cartsCount: 1,
+      setupCompleted: true,
+      isConfigured: true,
+    }));
+    localStorage.setItem("hotel_carts", JSON.stringify([
+      { id: "CRT-07", name: "Legacy Cart", floor: 3, status: "Active", occupancy: "OCCUPIED", currentTask: "Delivering" },
+    ]));
+    localStorage.setItem("hotel_floors", JSON.stringify([{ id: "FLR-3", floorNumber: 3 }]));
+    localStorage.setItem("hotel_managers", JSON.stringify([
+      { id: "BBH-07", name: "Legacy Manager", status: "Active", passwordText: "old-password" },
+    ]));
+    localStorage.setItem("hotel_requests", JSON.stringify([
+      {
+        id: "REQ-7",
+        managerId: "BBH-07",
+        managerName: "Legacy Manager",
+        title: "Legacy request",
+        description: "Floor 3, Room 301",
+        status: "Pending",
+        date: "2026-12-15 10:00",
+        floor: 3,
+        cartId: "CRT-07",
+        reason: "Luggage",
+        actionState: "Sent",
+        reqFloor: 3,
+        reqRoom: "301",
+      },
+    ]));
+
+    expect(getHotelConfig(activeHotel).city).toBe("Pune");
+    expect(getCarts(activeHotel).map((cart) => cart.id)).toEqual(["CRT-07"]);
+    expect(getFloors(activeHotel)).toEqual([{ id: "FLR-3", floorNumber: 3 }]);
+    expect(getManagers(activeHotel)).toEqual([
+      { id: "BBH-07", name: "Legacy Manager", status: "Active" },
+    ]);
+    expect(getRequests(activeHotel).map((request) => request.id)).toEqual(["REQ-7"]);
+    expect(localStorage.getItem("packcheck_cache:hotel:7:carts")).toContain("CRT-07");
+    expect(localStorage.getItem("packcheck_cache:hotel:7:managers")).not.toContain("old-password");
+  });
+
+  it("does not migrate a legacy cache with a different hotel identity", () => {
+    localStorage.setItem("pack_check_hotel_id", "8");
+    localStorage.setItem("pack_check_hotel_name", "Current Hotel");
+    localStorage.setItem("hotel_config", JSON.stringify({
+      hotelId: 7,
+      hotelName: "Previous Hotel",
+      city: "Pune",
+      state: "MH",
+      country: "IN",
+      areaCode: "411001",
+      floorsCount: 1,
+      cartsCount: 1,
+      setupCompleted: true,
+      isConfigured: true,
+    }));
+    localStorage.setItem("hotel_carts", JSON.stringify([
+      { id: "CRT-07", name: "Previous Cart", floor: 3, status: "Active", occupancy: "OCCUPIED", currentTask: "Delivering" },
+    ]));
+
+    expect(getCarts()).toEqual([]);
+    expect(localStorage.getItem("packcheck_cache:hotel:8:carts")).toBe("[]");
+    expect(localStorage.getItem("hotel_carts")).toContain("CRT-07");
+  });
+
   it("clears active operational cache on logout while preserving auth token handling boundary", () => {
     localStorage.setItem("pack_check_hotel_id", "1");
     localStorage.setItem("pack_check_hotel_name", "Alpha Hotel");
@@ -229,6 +305,37 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     });
   });
 
+  it("preserves same-hotel cached cart fields when live RTDB status is missing", () => {
+    const cachedCarts: Cart[] = [
+      {
+        id: "CRT-01",
+        name: "CRT-01",
+        floor: 4,
+        status: "Maintenance",
+        occupancy: "OCCUPIED",
+        currentTask: "Awaiting service",
+        battery: 34,
+        motion: "MOVING",
+      },
+    ];
+
+    const synced = reconcileSyncedCarts(
+      [{ cartId: "CRT-01", mode: "MAINTENANCE" }],
+      new Map(),
+      cachedCarts
+    );
+
+    expect(synced[0]).toMatchObject({
+      id: "CRT-01",
+      floor: 4,
+      status: "Maintenance",
+      occupancy: "OCCUPIED",
+      currentTask: "Awaiting service",
+      battery: 34,
+      motion: "MOVING",
+    });
+  });
+
   it("AuthContext and LoginForm isolate hotel sessions and clear cached state on logout", () => {
     const authContext = readSrc("context", "AuthContext.tsx");
     const loginForm = readSrc("components", "LoginForm.tsx");
@@ -237,6 +344,7 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     expect(authContext).toMatch(/clearActiveOperationalKeys\(\)/);
     expect(authContext).toMatch(/!isSameHotelScope\(prevScope, nextScope\)/);
     expect(authContext).toMatch(/reconcileSyncedCarts\(/);
+    expect(authContext).not.toMatch(/replaceStaleCartsOnSync/);
     expect(authContext).not.toMatch(/DEFAULT_ROYAL_RITIS_HOTEL_DATA/);
     expect(loginForm).not.toMatch(/updateHotelConfig\(/);
     expect(loginForm).not.toMatch(/passwordText/);
