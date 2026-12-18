@@ -19,9 +19,13 @@ import {
   saveFloors,
   getRequests,
   saveRequests,
-  getNextRequestStage
+  getNextRequestStage,
+  clearActiveOperationalKeys,
+  clearOperationalCache,
+  sanitizeSensitiveCache,
+  isSameHotelScope,
+  type HotelCacheScope
 } from "@/lib/mockDb";
-import { DEFAULT_ROYAL_RITIS_HOTEL_DATA, parseRoyalRitisHotelRequests } from "@/lib/hotelData";
 import { createAliasCoordinator } from "@/lib/receptionAlerts";
 import {
   getCartStatusPath,
@@ -29,6 +33,7 @@ import {
   getLegacyCartStatusPath,
   isRecord,
   parsePositiveHotelId,
+  reconcileSyncedCarts,
 } from "@/lib/cartStatus";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
@@ -64,12 +69,11 @@ interface AuthContextType {
 
   // Managers Operations
   managers: Manager[];
-  createManager: (managerId: string, password: string, name?: string) => Manager;
-  editManager: (id: string, managerId: string, password: string) => void;
+  createManager: (managerId: string, name?: string) => Manager;
+  editManager: (id: string, managerId: string) => void;
   disableManager: (id: string) => void;
   enableManager: (id: string) => void;
   deleteManager: (id: string) => void;
-  resetManagerPassword: (id: string, password?: string) => string;
 
   // Requests & Notifications Operations
   requests: OperationalRequest[];
@@ -152,51 +156,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Load operational data and authentication on mount
   useEffect(() => {
     const loadStoredState = window.setTimeout(() => {
+      sanitizeSensitiveCache();
       // 1. Auth check
       const storedUser = localStorage.getItem("pack_check_user");
+      let parsedUser: User | null = null;
       if (storedUser) {
         try {
-          setUser(JSON.parse(storedUser));
+          parsedUser = JSON.parse(storedUser) as User;
+          setUser(parsedUser);
         } catch {
           localStorage.removeItem("pack_check_user");
         }
       }
 
-      // 2. Load DB values
-      const loadedRequests = getRequests();
-      const initialRequests = loadedRequests.length > 0
-        ? loadedRequests
-        : parseRoyalRitisHotelRequests(DEFAULT_ROYAL_RITIS_HOTEL_DATA, []);
+      if (!parsedUser) {
+        clearOperationalCache();
+        setHotelConfigState(DEFAULT_CONFIG);
+        setCartsState([]);
+        setFloorsState([]);
+        setManagersState([]);
+        setRequestsState([]);
+        return;
+      }
 
-      const loadedCarts = getCarts();
+      const storedHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
+      const storedHotelName = localStorage.getItem("pack_check_hotel_name") || undefined;
+      const scope: HotelCacheScope = { hotelId: storedHotelId, hotelName: storedHotelName };
+
+      // 2. Load hotel-scoped DB values
+      const loadedConfig = getHotelConfig(scope);
+      if (!loadedConfig.hotelId && storedHotelId !== undefined) {
+        loadedConfig.hotelId = storedHotelId;
+      }
+      if (!loadedConfig.hotelName && storedHotelName) {
+        loadedConfig.hotelName = storedHotelName;
+      }
+
+      const loadedRequests = getRequests(scope);
+      const loadedCarts = getCarts(scope);
       const reconciledCarts = loadedCarts.map(cart => {
-        const hasPending = initialRequests.some(r => r.cartId === cart.id && r.status === "Pending");
+        const hasPending = loadedRequests.some(r => r.cartId === cart.id && r.status === "Pending");
         if (!hasPending && cart.occupancy === "OCCUPIED") {
           return { ...cart, occupancy: "AVAILABLE" as const, currentTask: "Ready for dispatch" };
         }
         return cart;
       });
 
-      const loadedConfig = getHotelConfig();
-      const storedHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
-      if (!loadedConfig.hotelId && storedHotelId !== undefined) {
-        loadedConfig.hotelId = storedHotelId;
-      }
-      const storedHotelName = localStorage.getItem("pack_check_hotel_name");
-      if (!loadedConfig.hotelName && storedHotelName) {
-        loadedConfig.hotelName = storedHotelName;
-      }
-      if (!loadedConfig.hotelName) {
-        loadedConfig.hotelName = "RoyalRitis";
-      }
-
       setHotelConfigState(loadedConfig);
       setCartsState(reconciledCarts);
-      setFloorsState(getFloors());
-      setManagersState(getManagers());
-      setRequestsState(initialRequests);
-      saveRequests(initialRequests);
-      saveCarts(reconciledCarts);
+      setFloorsState(getFloors(scope));
+      setManagersState(getManagers(scope));
+      setRequestsState(loadedRequests);
+      saveRequests(loadedRequests, scope);
+      saveCarts(reconciledCarts, scope);
     }, 0);
 
     return () => window.clearTimeout(loadStoredState);
@@ -204,7 +216,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Firebase listener for Hotels/[hotelName] room requests connected to Request Activity
   useEffect(() => {
-    const rawHotelName = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "RoyalRitis";
+    if (!user) return;
+    const rawHotelName = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "";
     const trimmedName = rawHotelName.trim();
     if (!trimmedName) return;
 
@@ -267,6 +280,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Firebase integration for carts — hotel-namespaced Realtime Database cartStatus connection
   useEffect(() => {
+    if (!user) return;
     const unsubscribes: Array<() => void> = [];
     let activeSession = true;
     const abortController = new AbortController();
@@ -283,69 +297,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"))
         : undefined);
     const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
+    const activeScope: HotelCacheScope = {
+      hotelId: effectiveHotelId,
+      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null),
+    };
 
     const reconcileRegisteredCarts = () => {
+      if (!registeredCartsLoaded) return;
       setCartsState((prev) => {
-        const reconciled = registeredCarts.map((apiCart) => {
-          const norm = normalizeCartId(apiCart.cartId);
-          const rawVal = liveStatusByCart.get(norm);
-          const existing = prev.find((cart) =>
-            normalizeCartId(cart.id) === norm
-          );
-
-          if (rawVal) {
-            const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
-            const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
-            const taskId = typeof rawVal.taskId === "string" && rawVal.taskId.trim()
-              ? rawVal.taskId.trim()
-              : undefined;
-            const refused = typeof rawVal.refused === "string" && rawVal.refused.trim()
-              ? rawVal.refused.trim().toUpperCase()
-              : undefined;
-            const reqFloor =
-              typeof rawVal.requestedFloor === "number"
-                ? rawVal.requestedFloor
-                : (typeof rawVal.reqFloor === "number" ? rawVal.reqFloor : existing?.reqFloor);
-            const reqRoom =
-              typeof rawVal.requestedRoom === "string" && rawVal.requestedRoom
-                ? rawVal.requestedRoom
-                : (typeof rawVal.reqRoom === "string" && rawVal.reqRoom ? rawVal.reqRoom : existing?.reqRoom);
-
-            return {
-              id: apiCart.cartId,
-              name: apiCart.cartId,
-              floor: typeof rawVal.floor === "number" ? rawVal.floor : (existing?.floor ?? 1),
-              status: apiCart.mode === "MAINTENANCE" ||
-                String(rawVal.status ?? "").toLowerCase() === "maintenance"
-                ? "Maintenance" as const
-                : "Active" as const,
-              occupancy: occStr === "EMPTY" || occStr === "AVAILABLE"
-                ? "AVAILABLE" as const
-                : "OCCUPIED" as const,
-              currentTask: taskStatus === "IDLE"
-                ? "Ready for dispatch"
-                : (taskStatus || existing?.currentTask || "Ready for dispatch"),
-              taskId,
-              refused,
-              battery: typeof rawVal.battery === "number" ? rawVal.battery : (existing?.battery ?? 100),
-              motion: rawVal.motion ? String(rawVal.motion).trim().toUpperCase() : (existing?.motion ?? "STATIONARY"),
-              reqFloor: taskStatus === "IDLE" ? undefined : reqFloor,
-              reqRoom: taskStatus === "IDLE" ? undefined : reqRoom,
-            };
-          }
-
-          return existing ?? {
-            id: apiCart.cartId,
-            name: apiCart.cartId,
-            floor: 1,
-            status: apiCart.mode === "MAINTENANCE" ? "Maintenance" as const : "Active" as const,
-            occupancy: "AVAILABLE" as const,
-            currentTask: "Ready for dispatch",
-            battery: 100
-          };
-        });
-
-        saveCarts(reconciled);
+        const reconciled = reconcileSyncedCarts(
+          registeredCarts,
+          liveStatusByCart,
+          prev,
+          true
+        );
+        saveCarts(reconciled, activeScope);
         return reconciled;
       });
     };
@@ -478,27 +444,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number) => {
     const newUser: User = { id, name, role };
-    setUser(newUser);
-    localStorage.setItem("pack_check_user", JSON.stringify(newUser));
+    const prevScope: HotelCacheScope = {
+      hotelId: parsePositiveHotelId(hotelConfig.hotelId) ?? (typeof window !== "undefined" ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id")) : undefined),
+      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : undefined),
+    };
 
-    let effectiveHotelName = hotelName;
-    if (!effectiveHotelName && typeof window !== "undefined") {
-      effectiveHotelName = localStorage.getItem("pack_check_hotel_name") || undefined;
+    const explicitHotelId = parsePositiveHotelId(hotelId);
+    const explicitHotelName = hotelName?.trim() || undefined;
+    const hasExplicitScope = explicitHotelId !== undefined || explicitHotelName !== undefined;
+
+    const effectiveHotelId = hasExplicitScope
+      ? explicitHotelId
+      : prevScope.hotelId;
+    const effectiveHotelName = hasExplicitScope
+      ? explicitHotelName
+      : prevScope.hotelName;
+
+    const nextScope: HotelCacheScope = {
+      hotelId: effectiveHotelId,
+      hotelName: effectiveHotelName,
+    };
+
+    if (!isSameHotelScope(prevScope, nextScope)) {
+      cartListenersRef.current.forEach((unsub) => unsub());
+      cartListenersRef.current = [];
+      clearingRoomsRef.current.clear();
+      setLatestFirebaseNotification(null);
+      clearActiveOperationalKeys();
     }
 
-    let effectiveHotelId = parsePositiveHotelId(hotelId);
-    if (effectiveHotelId === undefined && typeof window !== "undefined") {
-      effectiveHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
-    }
-
-    if (effectiveHotelName || effectiveHotelId !== undefined) {
-      if (effectiveHotelName) {
-        localStorage.setItem("pack_check_hotel_name", effectiveHotelName);
-      }
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pack_check_user", JSON.stringify({
+        id: newUser.id,
+        name: newUser.name,
+        role: newUser.role,
+      }));
       if (effectiveHotelId !== undefined) {
         localStorage.setItem("pack_check_hotel_id", String(effectiveHotelId));
+      } else {
+        localStorage.removeItem("pack_check_hotel_id");
       }
-      const currentConfig = getHotelConfig();
+      if (effectiveHotelName) {
+        localStorage.setItem("pack_check_hotel_name", effectiveHotelName);
+      } else {
+        localStorage.removeItem("pack_check_hotel_name");
+      }
+    }
+    setUser(newUser);
+
+    if (effectiveHotelName || effectiveHotelId !== undefined) {
+      const currentConfig = getHotelConfig(nextScope);
       const updatedConfig: HotelConfig = {
         ...currentConfig,
         ...(effectiveHotelId !== undefined ? { hotelId: effectiveHotelId } : {}),
@@ -506,15 +501,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setupCompleted: true,
         isConfigured: true
       };
-      saveHotelConfig(updatedConfig);
+      saveHotelConfig(updatedConfig, nextScope);
       setHotelConfigState(updatedConfig);
     } else {
-      setHotelConfigState(getHotelConfig());
+      setHotelConfigState(getHotelConfig(nextScope));
     }
 
-    // Reload state for the new user session
-    const loadedRequests = getRequests();
-    const loadedCarts = getCarts();
+    // Reload state strictly for the signed-in hotel
+    const loadedRequests = getRequests(nextScope);
+    const loadedCarts = getCarts(nextScope);
     const reconciledCarts = loadedCarts.map(cart => {
       const hasPending = loadedRequests.some(r => r.cartId === cart.id && r.status === "Pending");
       if (!hasPending && cart.occupancy === "OCCUPIED") {
@@ -524,19 +519,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     setCartsState(reconciledCarts);
-    setFloorsState(getFloors());
-    setManagersState(getManagers());
+    setFloorsState(getFloors(nextScope));
+    setManagersState(getManagers(nextScope));
     setRequestsState(loadedRequests);
-    saveCarts(reconciledCarts);
+    saveCarts(reconciledCarts, nextScope);
   };
 
   const logout = () => {
     cartListenersRef.current.forEach((unsub) => unsub());
     cartListenersRef.current = [];
+    clearingRoomsRef.current.clear();
+    setLatestFirebaseNotification(null);
     setUser(null);
-    localStorage.removeItem("pack_check_user");
-    localStorage.removeItem("pack_check_token");
-    localStorage.removeItem("pack_check_hotel_id");
+    clearOperationalCache();
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("pack_check_token");
+    }
     // Clear state in memory
     setHotelConfigState(DEFAULT_CONFIG);
     setCartsState([]);
@@ -548,15 +546,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Hotel Setup
   const setupHotel = (profile: Pick<HotelConfig, "hotelName" | "city" | "state" | "country" | "areaCode">, floorsCount: number) => {
     const cartsCount = 0;
+    const setupScope: HotelCacheScope = {
+      hotelId: resolveCurrentHotelId(),
+      hotelName: profile.hotelName,
+    };
     const newConfig: HotelConfig = {
       ...profile,
+      ...(setupScope.hotelId !== undefined ? { hotelId: setupScope.hotelId } : {}),
       floorsCount,
       cartsCount,
       setupCompleted: true,
       isConfigured: true
     };
     setHotelConfigState(newConfig);
-    saveHotelConfig(newConfig);
+    saveHotelConfig(newConfig, setupScope);
 
     // Automatically seed floors based on floorsCount
     const newFloors: Floor[] = [];
@@ -681,14 +684,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Managers Operations
-  const createManager = (managerId: string, password: string, name?: string) => {
+  const createManager = (managerId: string, name?: string) => {
     const normalizedId = managerId.trim();
     const newManager: Manager = {
       id: normalizedId,
       name: name || "Bellboy Head",
-      phoneNumber: "",
       status: "Active",
-      passwordText: password
     };
 
     const updated = managers.some((manager) => manager.id === normalizedId)
@@ -699,13 +700,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return newManager;
   };
 
-  const editManager = (id: string, managerId: string, password: string) => {
+  const editManager = (id: string, managerId: string) => {
     const normalizedId = managerId.trim();
-    const updated = managers.map(m => (
-      m.id === id
-        ? { ...m, id: normalizedId, passwordText: password }
-        : m
-    ));
+    const updated = managers.map(m => (m.id === id ? { ...m, id: normalizedId } : m));
     setManagersState(updated);
     saveManagers(updated);
   };
@@ -726,21 +723,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const updated = managers.filter(m => m.id !== id);
     setManagersState(updated);
     saveManagers(updated);
-  };
-
-  const resetManagerPassword = (id: string, password?: string) => {
-    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-    let newPass = password || "";
-    if (!newPass) {
-      for (let i = 0; i < 8; i++) {
-        newPass += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-    }
-
-    const updated = managers.map(m => (m.id === id ? { ...m, passwordText: newPass } : m));
-    setManagersState(updated);
-    saveManagers(updated);
-    return newPass;
   };
 
   // Requests Operations
@@ -857,7 +839,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const normalizedRoom = roomStr.trim().toLowerCase().replace(/^room/i, "");
       clearingRoomsRef.current.set(`floor${floorNum}-room${normalizedRoom}`, Date.now() + 8000);
 
-      const hotelRaw = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "RoyalRitis";
+      const hotelRaw = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "";
       const primaryKey = hotelRaw.trim().replace(/[\.\#\$\[\]]/g, "");
       const compactKey = primaryKey.replace(/\s+/g, "");
 
@@ -1016,7 +998,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         disableManager,
         enableManager,
         deleteManager,
-        resetManagerPassword,
 
         // Requests Operations
         requests,

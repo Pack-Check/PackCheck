@@ -1,3 +1,5 @@
+import type { Cart } from "@/lib/mockDb";
+
 export interface RegisteredCartRecord {
   cartId: string;
   mode?: string;
@@ -130,4 +132,77 @@ export async function extractTaskErrorMessage(
     return "Cart rejected the task request because it is busy or unavailable.";
   }
   return fallback;
+}
+
+/**
+ * Replaces the cached cart list strictly with the backend-registered carts for
+ * the active hotel, merging live RTDB telemetry when available and optionally
+ * preserving same-hotel client state.
+ */
+export function reconcileSyncedCarts(
+  registeredCarts: RegisteredCartRecord[],
+  liveStatusByCart: Map<string, Record<string, unknown>>,
+  existingCarts: Cart[],
+  allowExistingFallback = true
+): Cart[] {
+  const normalizeCartId = (value?: string) => (value || "").trim().toUpperCase();
+
+  return registeredCarts.map((apiCart) => {
+    const norm = normalizeCartId(apiCart.cartId);
+    const rawVal = liveStatusByCart.get(norm);
+    const existing = allowExistingFallback
+      ? existingCarts.find((cart) => normalizeCartId(cart.id) === norm)
+      : undefined;
+
+    if (rawVal) {
+      const occStr = String(rawVal.occupancy ?? "").trim().toUpperCase();
+      const taskStatus = typeof rawVal.taskStatus === "string" ? rawVal.taskStatus : "";
+      const taskId = typeof rawVal.taskId === "string" && rawVal.taskId.trim()
+        ? rawVal.taskId.trim()
+        : undefined;
+      const refused = typeof rawVal.refused === "string" && rawVal.refused.trim()
+        ? rawVal.refused.trim().toUpperCase()
+        : undefined;
+      const reqFloor =
+        typeof rawVal.requestedFloor === "number"
+          ? rawVal.requestedFloor
+          : (typeof rawVal.reqFloor === "number" ? rawVal.reqFloor : existing?.reqFloor);
+      const reqRoom =
+        typeof rawVal.requestedRoom === "string" && rawVal.requestedRoom
+          ? rawVal.requestedRoom
+          : (typeof rawVal.reqRoom === "string" && rawVal.reqRoom ? rawVal.reqRoom : existing?.reqRoom);
+
+      return {
+        id: apiCart.cartId,
+        name: apiCart.cartId,
+        floor: typeof rawVal.floor === "number" ? rawVal.floor : (existing?.floor ?? 1),
+        status: apiCart.mode === "MAINTENANCE" ||
+          String(rawVal.status ?? "").toLowerCase() === "maintenance"
+          ? "Maintenance" as const
+          : "Active" as const,
+        occupancy: occStr === "EMPTY" || occStr === "AVAILABLE"
+          ? "AVAILABLE" as const
+          : "OCCUPIED" as const,
+        currentTask: taskStatus === "IDLE"
+          ? "Ready for dispatch"
+          : (taskStatus || existing?.currentTask || "Ready for dispatch"),
+        taskId,
+        refused,
+        battery: typeof rawVal.battery === "number" ? rawVal.battery : (existing?.battery ?? 100),
+        motion: rawVal.motion ? String(rawVal.motion).trim().toUpperCase() : (existing?.motion ?? "STATIONARY"),
+        reqFloor: taskStatus === "IDLE" ? undefined : reqFloor,
+        reqRoom: taskStatus === "IDLE" ? undefined : reqRoom,
+      };
+    }
+
+    return existing ?? {
+      id: apiCart.cartId,
+      name: apiCart.cartId,
+      floor: 1,
+      status: apiCart.mode === "MAINTENANCE" ? "Maintenance" as const : "Active" as const,
+      occupancy: "AVAILABLE" as const,
+      currentTask: "Ready for dispatch",
+      battery: 100,
+    };
+  });
 }
