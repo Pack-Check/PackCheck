@@ -224,6 +224,29 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
     expect(localStorage.getItem("hotel_carts")).toContain("CRT-07");
   });
 
+  it("does not migrate legacy cache when the hotel identity is missing or unreadable", () => {
+    localStorage.setItem("pack_check_hotel_id", "9");
+    localStorage.setItem("pack_check_hotel_name", "Current Hotel");
+    localStorage.setItem("hotel_config", JSON.stringify({
+      city: "Pune",
+      floorsCount: 1,
+      cartsCount: 1,
+    }));
+    localStorage.setItem("hotel_carts", JSON.stringify([
+      { id: "CRT-OLD", name: "Unverified Cart", floor: 3, status: "Active", occupancy: "OCCUPIED", currentTask: "Delivering" },
+    ]));
+
+    expect(getCarts()).toEqual([]);
+    expect(localStorage.getItem("packcheck_cache:hotel:9:carts")).toBe("[]");
+    expect(localStorage.getItem("hotel_carts")).toContain("CRT-OLD");
+
+    localStorage.setItem("hotel_config", "{invalid-json");
+    localStorage.setItem("pack_check_hotel_id", "10");
+    expect(getCarts()).toEqual([]);
+    expect(localStorage.getItem("packcheck_cache:hotel:10:carts")).toBe("[]");
+    expect(localStorage.getItem("hotel_carts")).toContain("CRT-OLD");
+  });
+
   it("clears active operational cache on logout while preserving auth token handling boundary", () => {
     localStorage.setItem("pack_check_hotel_id", "1");
     localStorage.setItem("pack_check_hotel_name", "Alpha Hotel");

@@ -287,7 +287,7 @@ function legacyCacheBelongsToActiveScope(scopeKey: string): boolean {
   if (!isWritingActiveScope(scopeKey)) return false;
 
   const legacyConfig = safeParseJson<Partial<HotelConfig>>(localStorage.getItem("hotel_config"));
-  if (!legacyConfig) return true;
+  if (!legacyConfig) return false;
 
   const legacyHotelId = parsePositiveId(legacyConfig.hotelId);
   const activeScope = readActiveScopeFromStorage();
@@ -302,7 +302,7 @@ function legacyCacheBelongsToActiveScope(scopeKey: string): boolean {
     return legacyHotelName.toLowerCase() === activeHotelName.toLowerCase();
   }
 
-  return true;
+  return false;
 }
 
 function getScopedCacheRaw(
