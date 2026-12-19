@@ -1,5 +1,7 @@
 "use client";
 
+import { getAuthHotelId, getAuthHotelName } from "@/lib/authStorage";
+
 export interface Cart {
   id: string;
   name: string;
@@ -230,8 +232,8 @@ function parsePositiveId(value: unknown): number | undefined {
 function readActiveScopeFromStorage(): HotelCacheScope {
   if (typeof window === "undefined") return {};
   return {
-    hotelId: parsePositiveId(localStorage.getItem("pack_check_hotel_id")),
-    hotelName: localStorage.getItem("pack_check_hotel_name"),
+    hotelId: parsePositiveId(getAuthHotelId()),
+    hotelName: getAuthHotelName(),
   };
 }
 
@@ -529,9 +531,20 @@ export function clearOperationalCache() {
   if (typeof window === "undefined") return;
   sanitizeStoredManagerCaches();
   clearActiveOperationalKeys();
-  localStorage.removeItem("pack_check_user");
-  localStorage.removeItem("pack_check_hotel_id");
-  localStorage.removeItem("pack_check_hotel_name");
+  const storages: Storage[] = [];
+  try {
+    storages.push(localStorage);
+  } catch {}
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      storages.push(sessionStorage);
+    }
+  } catch {}
+  storages.forEach((storage) => {
+    storage.removeItem("pack_check_user");
+    storage.removeItem("pack_check_hotel_id");
+    storage.removeItem("pack_check_hotel_name");
+  });
 }
 
 export function clearAllData() {

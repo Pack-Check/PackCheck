@@ -36,6 +36,15 @@ import {
   reconcileSyncedCarts,
 } from "@/lib/cartStatus";
 import { API_BASE_URL } from "@/lib/apiConfig";
+import {
+  clearAuthStorage,
+  getAuthHotelId,
+  getAuthHotelName,
+  getAuthToken,
+  restoreStoredAuthSession,
+  setAuthHotelId,
+  syncAuthSessionStorage,
+} from "@/lib/authStorage";
 
 export interface User {
   id: string; // email for admin, managerId for manager
@@ -48,7 +57,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isAuthOpen: boolean;
   setIsAuthOpen: (open: boolean) => void;
-  login: (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number) => void;
+  login: (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number, rememberMe?: boolean) => void;
   logout: () => void;
 
   // Hotel Setup
@@ -117,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resolveCurrentHotelId = (): number | undefined =>
     parsePositiveHotelId(hotelConfig.hotelId) ??
     (typeof window !== "undefined"
-      ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"))
+      ? parsePositiveHotelId(getAuthHotelId())
       : undefined);
 
   const resolveCartStatusPath = (cartId: string): string | null => {
@@ -157,15 +166,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const loadStoredState = window.setTimeout(() => {
       sanitizeSensitiveCache();
-      // 1. Auth check
-      const storedUser = localStorage.getItem("pack_check_user");
+      // 1. Auth check (supports both sessionStorage and remembered localStorage)
+      const restored = restoreStoredAuthSession();
       let parsedUser: User | null = null;
-      if (storedUser) {
+      if (restored.userJson) {
         try {
-          parsedUser = JSON.parse(storedUser) as User;
+          parsedUser = JSON.parse(restored.userJson) as User;
           setUser(parsedUser);
         } catch {
-          localStorage.removeItem("pack_check_user");
+          clearAuthStorage();
         }
       }
 
@@ -179,8 +188,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const storedHotelId = parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"));
-      const storedHotelName = localStorage.getItem("pack_check_hotel_name") || undefined;
+      const storedHotelId = parsePositiveHotelId(restored.hotelIdRaw ?? getAuthHotelId());
+      const storedHotelName = (restored.hotelName ?? getAuthHotelName()) || undefined;
       const scope: HotelCacheScope = { hotelId: storedHotelId, hotelName: storedHotelName };
 
       // 2. Load hotel-scoped DB values
@@ -217,7 +226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Firebase listener for Hotels/[hotelName] room requests connected to Request Activity
   useEffect(() => {
     if (!user) return;
-    const rawHotelName = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "";
+    const rawHotelName = hotelConfig.hotelName || (typeof window !== "undefined" ? getAuthHotelName() : null) || "";
     const trimmedName = rawHotelName.trim();
     if (!trimmedName) return;
 
@@ -294,12 +303,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const effectiveHotelId =
       parsePositiveHotelId(hotelConfig.hotelId) ??
       (typeof window !== "undefined"
-        ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id"))
+        ? parsePositiveHotelId(getAuthHotelId())
         : undefined);
-    const token = typeof window !== "undefined" ? localStorage.getItem("pack_check_token") : null;
+    const token = typeof window !== "undefined" ? getAuthToken() : null;
     const activeScope: HotelCacheScope = {
       hotelId: effectiveHotelId,
-      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null),
+      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? getAuthHotelName() : null),
     };
 
     const reconcileRegisteredCarts = () => {
@@ -394,7 +403,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!activeSession || !isRecord(cfg)) return;
           const discoveredHotelId = parsePositiveHotelId(cfg.hotelId);
           if (discoveredHotelId === undefined) return;
-          localStorage.setItem("pack_check_hotel_id", String(discoveredHotelId));
+          setAuthHotelId(discoveredHotelId);
           setHotelConfigState((prev) => {
             const updated: HotelConfig = {
               ...prev,
@@ -442,11 +451,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, hotelConfig.hotelId]);
 
-  const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number) => {
+  const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number, rememberMe = false) => {
     const newUser: User = { id, name, role };
     const prevScope: HotelCacheScope = {
-      hotelId: parsePositiveHotelId(hotelConfig.hotelId) ?? (typeof window !== "undefined" ? parsePositiveHotelId(localStorage.getItem("pack_check_hotel_id")) : undefined),
-      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : undefined),
+      hotelId: parsePositiveHotelId(hotelConfig.hotelId) ?? (typeof window !== "undefined" ? parsePositiveHotelId(getAuthHotelId()) : undefined),
+      hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? getAuthHotelName() : undefined),
     };
 
     const explicitHotelId = parsePositiveHotelId(hotelId);
@@ -474,21 +483,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (typeof window !== "undefined") {
-      localStorage.setItem("pack_check_user", JSON.stringify({
+      const serializedUser = JSON.stringify({
         id: newUser.id,
         name: newUser.name,
         role: newUser.role,
-      }));
-      if (effectiveHotelId !== undefined) {
-        localStorage.setItem("pack_check_hotel_id", String(effectiveHotelId));
-      } else {
-        localStorage.removeItem("pack_check_hotel_id");
+      });
+      if (rememberMe) {
+        localStorage.setItem("pack_check_user", serializedUser);
       }
-      if (effectiveHotelName) {
-        localStorage.setItem("pack_check_hotel_name", effectiveHotelName);
-      } else {
-        localStorage.removeItem("pack_check_hotel_name");
-      }
+      syncAuthSessionStorage(
+        {
+          userJson: serializedUser,
+          hotelId: effectiveHotelId,
+          hotelName: effectiveHotelName,
+        },
+        rememberMe
+      );
     }
     setUser(newUser);
 
@@ -532,9 +542,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLatestFirebaseNotification(null);
     setUser(null);
     clearOperationalCache();
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("pack_check_token");
-    }
+    clearAuthStorage();
     // Clear state in memory
     setHotelConfigState(DEFAULT_CONFIG);
     setCartsState([]);
@@ -839,7 +847,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const normalizedRoom = roomStr.trim().toLowerCase().replace(/^room/i, "");
       clearingRoomsRef.current.set(`floor${floorNum}-room${normalizedRoom}`, Date.now() + 8000);
 
-      const hotelRaw = hotelConfig.hotelName || (typeof window !== "undefined" ? localStorage.getItem("pack_check_hotel_name") : null) || "";
+      const hotelRaw = hotelConfig.hotelName || (typeof window !== "undefined" ? getAuthHotelName() : null) || "";
       const primaryKey = hotelRaw.trim().replace(/[\.\#\$\[\]]/g, "");
       const compactKey = primaryKey.replace(/\s+/g, "");
 

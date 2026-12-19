@@ -44,6 +44,7 @@ import { useAuth } from "@/context/AuthContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import NumericKeypadInput from "@/components/NumericKeypadInput";
 import { API_BASE_URL } from "@/lib/apiConfig";
+import { getAuthToken, setAuthHotelId } from "@/lib/authStorage";
 import { extractTaskErrorMessage } from "@/lib/cartStatus";
 import {
   processReceptionNotificationEvent,
@@ -267,7 +268,7 @@ function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig:
 
   useEffect(() => {
     const fetchCounts = async () => {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       try {
         const res = await fetch(`${API_BASE_URL}/packcheck/carts/active/count`, {
           headers: token ? { "Authorization": `Bearer ${token}` } : {}
@@ -518,7 +519,7 @@ function FleetOperationsPage({
 
     setIsAddingCart(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts`, {
         method: "POST",
         headers: {
@@ -548,7 +549,7 @@ function FleetOperationsPage({
     if (!confirmDeleteCartId) return;
     setIsDeletingCart(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts`, {
         method: "DELETE",
         headers: {
@@ -577,7 +578,7 @@ function FleetOperationsPage({
     const newMode = cart.status === "Maintenance" ? "ACTIVE" : "MAINTENANCE";
     setIsChangingModeCartId(cart.id);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts/mode`, {
         method: "PATCH",
         headers: {
@@ -611,7 +612,7 @@ function FleetOperationsPage({
 
     setIsSubmittingRequest(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/request`, {
         method: "POST",
         headers: {
@@ -1248,7 +1249,7 @@ function RequestActivityPage({
 
     setIsAssigning(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/request`, {
         method: "POST",
         headers: {
@@ -1686,7 +1687,7 @@ function ManagerAdministrationPage({
 
   const handleDeleteManager = async (loginId: string) => {
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/bellboy-head`, {
         method: "DELETE",
         headers: { 
@@ -1994,7 +1995,7 @@ function HotelConfigurationPage({
     setIsUpdating(true);
 
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/configuration`, {
         method: "PATCH",
         headers: {
@@ -2017,7 +2018,7 @@ function HotelConfigurationPage({
             ? data.hotelId
             : profile.hotelId;
         if (updatedHotelId !== undefined) {
-          localStorage.setItem("pack_check_hotel_id", String(updatedHotelId));
+          setAuthHotelId(updatedHotelId);
         }
         updateHotelConfig({
           ...profile,
