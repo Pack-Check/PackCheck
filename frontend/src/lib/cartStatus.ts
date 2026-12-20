@@ -206,3 +206,76 @@ export function reconcileSyncedCarts(
     };
   });
 }
+
+export function isBackendCartRecord(value: unknown): value is RegisteredCartRecord {
+  return isRecord(value)
+    && typeof value.cartId === "string"
+    && (value.mode === undefined || typeof value.mode === "string");
+}
+
+/**
+ * Parses the JSON body of GET /packcheck/carts.
+ * Returns a filtered list only when the payload is a JSON array (an empty array
+ * is valid and clears carts). Returns null for non-array/invalid payloads.
+ */
+export function parseRegisteredCartsPayload(payload: unknown): RegisteredCartRecord[] | null {
+  if (!Array.isArray(payload)) {
+    return null;
+  }
+  return payload.filter(isBackendCartRecord);
+}
+
+export interface CartSyncOutcome {
+  ok: boolean;
+  carts: RegisteredCartRecord[] | null;
+  status?: number;
+}
+
+/**
+ * Fetches GET /packcheck/carts and returns a validated outcome.
+ * Network errors, non-2xx responses, invalid JSON, and non-array bodies all
+ * return `{ ok: false, carts: null }` so callers preserve cached carts.
+ */
+export async function fetchRegisteredCarts(options: {
+  url: string;
+  token: string;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<CartSyncOutcome> {
+  const doFetch = options.fetchImpl ?? fetch;
+  try {
+    const res = await doFetch(options.url, {
+      headers: { Authorization: `Bearer ${options.token}` },
+      signal: options.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, carts: null, status: res.status };
+    }
+    const payload: unknown = await res.json();
+    const parsed = parseRegisteredCartsPayload(payload);
+    if (parsed === null) {
+      return { ok: false, carts: null, status: res.status };
+    }
+    return { ok: true, carts: parsed, status: res.status };
+  } catch {
+    return { ok: false, carts: null };
+  }
+}
+
+/**
+ * Applies a CartSyncOutcome without overwriting cached/in-memory state or
+ * marking the registry loaded when synchronization failed.
+ */
+export function applyCartSyncOutcome(
+  outcome: CartSyncOutcome,
+  callbacks: {
+    onSuccess: (carts: RegisteredCartRecord[]) => void;
+    onFailure: (status?: number) => void;
+  }
+): void {
+  if (!outcome.ok || outcome.carts === null) {
+    callbacks.onFailure(outcome.status);
+    return;
+  }
+  callbacks.onSuccess(outcome.carts);
+}

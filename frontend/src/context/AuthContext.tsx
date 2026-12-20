@@ -28,6 +28,8 @@ import {
 } from "@/lib/mockDb";
 import { createAliasCoordinator } from "@/lib/receptionAlerts";
 import {
+  applyCartSyncOutcome,
+  fetchRegisteredCarts,
   getCartStatusPath,
   getCartStatusRootPath,
   getLegacyCartStatusPath,
@@ -67,6 +69,7 @@ interface AuthContextType {
 
   // Carts Operations
   carts: Cart[];
+  cartSyncError: boolean;
   addCart: (id: string) => void;
   removeCart: (id: string) => void;
   updateCartStatus: (id: string, status: Cart["status"]) => void;
@@ -103,12 +106,6 @@ const DEFAULT_CONFIG: HotelConfig = {
   floorsCount: 0, cartsCount: 0, setupCompleted: false, isConfigured: false,
 };
 
-function isBackendCart(value: unknown): value is { cartId: string; mode?: string } {
-  return isRecord(value)
-    && typeof value.cartId === "string"
-    && (value.mode === undefined || typeof value.mode === "string");
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -116,6 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Operations state
   const [hotelConfig, setHotelConfigState] = useState<HotelConfig>(DEFAULT_CONFIG);
   const [carts, setCartsState] = useState<Cart[]>([]);
+  const [cartSyncError, setCartSyncError] = useState(false);
   const [floors, setFloorsState] = useState<Floor[]>([]);
   const [managers, setManagersState] = useState<Manager[]>([]);
   const [requests, setRequestsState] = useState<OperationalRequest[]>([]);
@@ -419,27 +417,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // 2. Optional backend carts sync if token is available
     if (token) {
-      fetch(`${API_BASE_URL}/packcheck/carts`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: abortController.signal
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((apiCarts: unknown) => {
-          if (!activeSession) return;
-          registeredCarts = Array.isArray(apiCarts)
-            ? apiCarts.filter(isBackendCart)
-            : [];
-          registeredCartsLoaded = true;
-          refreshLiveCartStatuses();
-          reconcileRegisteredCarts();
-        })
-        .catch(() => {
-          if (!activeSession) return;
-          registeredCarts = [];
-          registeredCartsLoaded = true;
-          refreshLiveCartStatuses();
-          reconcileRegisteredCarts();
+      fetchRegisteredCarts({
+        url: `${API_BASE_URL}/packcheck/carts`,
+        token,
+        signal: abortController.signal,
+      }).then((outcome) => {
+        if (!activeSession) return;
+        applyCartSyncOutcome(outcome, {
+          onSuccess: (syncedCarts) => {
+            setCartSyncError(false);
+            registeredCarts = syncedCarts;
+            registeredCartsLoaded = true;
+            refreshLiveCartStatuses();
+            reconcileRegisteredCarts();
+          },
+          onFailure: (status) => {
+            setCartSyncError(true);
+            console.warn(
+              `Failed to sync registered carts${status !== undefined ? ` (HTTP ${status})` : ""}; preserving cached carts.`
+            );
+          },
         });
+      });
     } else {
       registeredCartsLoaded = true;
     }
@@ -529,6 +528,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     setCartsState(reconciledCarts);
+    setCartSyncError(false);
     setFloorsState(getFloors(nextScope));
     setManagersState(getManagers(nextScope));
     setRequestsState(loadedRequests);
@@ -546,6 +546,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Clear state in memory
     setHotelConfigState(DEFAULT_CONFIG);
     setCartsState([]);
+    setCartSyncError(false);
     setFloorsState([]);
     setManagersState([]);
     setRequestsState([]);
@@ -990,6 +991,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Carts Operations
         carts,
+        cartSyncError,
         addCart,
         removeCart,
         updateCartStatus,
