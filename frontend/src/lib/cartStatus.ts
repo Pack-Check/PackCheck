@@ -210,19 +210,29 @@ export function reconcileSyncedCarts(
 export function isBackendCartRecord(value: unknown): value is RegisteredCartRecord {
   return isRecord(value)
     && typeof value.cartId === "string"
+    && value.cartId.trim().length > 0
     && (value.mode === undefined || typeof value.mode === "string");
 }
 
 /**
  * Parses the JSON body of GET /packcheck/carts.
- * Returns a filtered list only when the payload is a JSON array (an empty array
- * is valid and clears carts). Returns null for non-array/invalid payloads.
+ * Returns a validated list only when the payload is a JSON array and every
+ * entry is valid (an empty array is valid and clears carts). Returns null for
+ * non-array or malformed payloads.
  */
 export function parseRegisteredCartsPayload(payload: unknown): RegisteredCartRecord[] | null {
   if (!Array.isArray(payload)) {
     return null;
   }
-  return payload.filter(isBackendCartRecord);
+
+  const carts: RegisteredCartRecord[] = [];
+  for (const cart of payload) {
+    if (!isBackendCartRecord(cart)) {
+      return null;
+    }
+    carts.push(cart);
+  }
+  return carts;
 }
 
 export interface CartSyncOutcome {

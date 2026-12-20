@@ -186,6 +186,47 @@ describe("Issue #49 — Preserve cached carts on /packcheck/carts sync failure",
     expect(getCarts().map((c) => c.id)).toEqual(["CRT-01", "CRT-02"]);
   });
 
+  it.each([
+    { description: "an entry without a cartId", payload: [{}] },
+    { description: "a null entry", payload: [null] },
+    { description: "a blank cartId", payload: [{ cartId: "   " }] },
+    {
+      description: "a malformed entry mixed with a valid cart",
+      payload: [{ cartId: "CRT-03" }, {}],
+    },
+  ])("preserves cached carts when the 2xx response contains $description", async ({ payload }) => {
+    let registeredCartsLoaded = false;
+    let inMemoryCarts: Cart[] = [...CACHED_CARTS];
+    let syncError = false;
+
+    const outcome = await fetchRegisteredCarts({
+      url: "https://api.example.test/packcheck/carts",
+      token: "jwt-token",
+      fetchImpl: async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    applyCartSyncOutcome(outcome, {
+      onSuccess: (carts) => {
+        registeredCartsLoaded = true;
+        inMemoryCarts = reconcileSyncedCarts(carts, new Map(), inMemoryCarts, true);
+        saveCarts(inMemoryCarts);
+      },
+      onFailure: () => {
+        syncError = true;
+      },
+    });
+
+    expect(outcome).toEqual({ ok: false, carts: null, status: 200 });
+    expect(syncError).toBe(true);
+    expect(registeredCartsLoaded).toBe(false);
+    expect(inMemoryCarts.map((c) => c.id)).toEqual(["CRT-01", "CRT-02"]);
+    expect(getCarts().map((c) => c.id)).toEqual(["CRT-01", "CRT-02"]);
+  });
+
   it("clears carts normally when server returns a valid empty 2xx array", async () => {
     let registeredCartsLoaded = false;
     let inMemoryCarts: Cart[] = [...CACHED_CARTS];
