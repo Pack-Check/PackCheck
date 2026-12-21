@@ -1,8 +1,8 @@
 package com.hotel.packcheck;
 
 import com.google.firebase.FirebaseApp;
-import com.hotel.packcheck.mqtt.MqttService;
-import com.hotel.packcheck.service.FirebaseRealtimeService;
+import com.hotel.packcheck.telemetry.mqtt.MqttService;
+import com.hotel.packcheck.telemetry.firebase.FirebaseRealtimeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;

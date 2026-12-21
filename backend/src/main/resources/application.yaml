@@ -2,6 +2,11 @@ spring:
   application:
     name: packcheck
 
+  # Local secrets: copy .env.example to .env (same folder as pom.xml) and fill it in.
+  # Optional, so Docker/CI keep using real environment variables.
+  config:
+    import: optional:file:.env[.properties]
+
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -66,3 +71,4 @@ firebase:
 logging:
   level:
     org.springframework.security: ${SECURITY_LOG_LEVEL:INFO}
+    com.hotel.packcheck: ${APP_LOG_LEVEL:INFO}
