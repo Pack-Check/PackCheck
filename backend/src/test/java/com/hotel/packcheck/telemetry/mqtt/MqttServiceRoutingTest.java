@@ -8,10 +8,8 @@ import com.hotel.packcheck.cart.domain.CartMode;
 import com.hotel.packcheck.dispatch.domain.TaskType;
 import com.hotel.packcheck.dispatch.exception.TaskRejectedException;
 import com.hotel.packcheck.cart.domain.CartRepository;
-import com.hotel.packcheck.telemetry.state.CartFloorStateService;
 import com.hotel.packcheck.telemetry.websocket.CartWebSocketService;
 import com.hotel.packcheck.telemetry.firebase.FirebaseRealtimeService;
-import com.hotel.packcheck.floor.service.FloorConfigurationService;
 import org.eclipse.paho.mqttv5.client.MqttClient;
 import org.eclipse.paho.mqttv5.common.MqttMessage;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,13 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -52,9 +48,6 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MqttServiceRoutingTest {
-
-    @Mock
-    private FloorConfigurationService floorConfigurationService;
 
     @Mock
     private FirebaseRealtimeService firebaseRealtimeService;
@@ -66,7 +59,6 @@ class MqttServiceRoutingTest {
     private CartWebSocketService cartWebSocketService;
 
     private MqttConfig mqttConfig;
-    private CartFloorStateService cartFloorStateService;
     private MqttClient mqttClient;
     private MqttService service;
 
@@ -82,113 +74,72 @@ class MqttServiceRoutingTest {
         mqttConfig.setLegacyTopicsEnabled(false);
         mqttConfig.setTaskAckTimeoutMs(250L);
 
-        cartFloorStateService = new CartFloorStateService();
         mqttClient = mock(MqttClient.class);
 
         service = new MqttService(
                 mqttConfig,
-                floorConfigurationService,
                 new ObjectMapper(),
                 firebaseRealtimeService,
-                cartFloorStateService,
                 cartRepository,
                 cartWebSocketService
         );
         setField(service, "mqttClient", mqttClient);
-
-        lenient().when(floorConfigurationService.getFloorFromScannedBssids(anyLong(), any()))
-                .thenReturn(null);
     }
 
     @Test
-    void routesInboundStatusForSameCartIdToCorrectHotelAndIsolatedFloorAndRtdbState() throws Exception {
+    void routesInboundStatusOnlyToTheHotelNamedInTheTopic() throws Exception {
         Cart hotel1Cart = cart("CRT-10", 1L);
-        Cart hotel2Cart = cart("CRT-10", 2L);
 
         when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 1L))
                 .thenReturn(Optional.of(hotel1Cart));
         when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 2L))
-                .thenReturn(Optional.of(hotel2Cart));
-        when(floorConfigurationService.getFloorFromScannedBssids(eq(1L), anyList()))
-                .thenReturn(3);
-        when(floorConfigurationService.getFloorFromScannedBssids(eq(2L), anyList()))
-                .thenReturn(1);
+                .thenReturn(Optional.empty());
 
-        String payloadWithBssid = """
+        String payload = """
                 {
                   "taskStatus": "IN_PROGRESS",
                   "occupancy": "OCCUPIED",
                   "motion": "MOVING",
-                  "battery": 88,
-                  "bssids": [{"mac": "AA:BB:CC:DD:EE:01", "rssi": -55}]
+                  "battery": 88
                 }
                 """;
 
         service.messageArrived(
                 "packcheck/v1/hotel/1/cart/CRT-10/status",
-                message(payloadWithBssid)
+                message(payload)
         );
+        // Same cart ID on another hotel's topic: that hotel does not own the cart
         service.messageArrived(
                 "packcheck/v1/hotel/2/cart/CRT-10/status",
-                message(payloadWithBssid)
+                message(payload)
         );
 
-        // Floor updates must go to separate hotel-scoped topics
-        ArgumentCaptor<String> floorTopics = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<MqttMessage> floorMsgs = ArgumentCaptor.forClass(MqttMessage.class);
-        verify(mqttClient, org.mockito.Mockito.times(2))
-                .publish(floorTopics.capture(), floorMsgs.capture());
-        assertEquals(
-                List.of("packcheck/v1/hotel/1/cart/CRT-10/floor", "packcheck/v1/hotel/2/cart/CRT-10/floor"),
-                floorTopics.getAllValues()
-        );
-
-        // RTDB status updates must go strictly to each hotel's namespace
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> rtdbCaptor = ArgumentCaptor.forClass(Map.class);
         verify(firebaseRealtimeService).updateCartStatus(eq(1L), eq("CRT-10"), rtdbCaptor.capture());
         assertEquals(1L, rtdbCaptor.getValue().get("hotelId"));
-        assertEquals(3, rtdbCaptor.getValue().get("floor"));
+        // BSSID floor lookup is gone; floor comes from the payload in Phase 3
+        assertFalse(rtdbCaptor.getValue().containsKey("floor"));
 
-        verify(firebaseRealtimeService).updateCartStatus(eq(2L), eq("CRT-10"), rtdbCaptor.capture());
-        assertEquals(2L, rtdbCaptor.getValue().get("hotelId"));
-        assertEquals(1, rtdbCaptor.getValue().get("floor"));
-
-        // Follow-up status for hotel 1 without bssids must recall hotel 1's last known floor (3), not hotel 2's (1)
-        String payloadWithoutBssid = """
-                {
-                  "taskStatus": "IDLE",
-                  "occupancy": "EMPTY",
-                  "motion": "STATIONARY",
-                  "battery": 87
-                }
-                """;
-        service.messageArrived(
-                "packcheck/v1/hotel/1/cart/CRT-10/status",
-                message(payloadWithoutBssid)
-        );
-
-        verify(firebaseRealtimeService, org.mockito.Mockito.times(2))
-                .updateCartStatus(eq(1L), eq("CRT-10"), rtdbCaptor.capture());
-        assertEquals(3, rtdbCaptor.getValue().get("floor"));
+        verify(firebaseRealtimeService, never()).updateCartStatus(eq(2L), anyString(), anyMap());
+        // No floor messages are published back to carts any more
+        verifyNoInteractions(mqttClient);
         verify(cartRepository, never()).findAllByCanonicalCartId(anyString());
     }
 
     @Test
-    void publishesTaskFloorAndModeUsingHotelScopedTopics() throws Exception {
+    void publishesTaskAndModeUsingHotelScopedTopics() throws Exception {
         service.publishTaskRequest(12L, "CRT-05", 4, "412", TaskType.CHECK_OUT);
-        service.publishFloorUpdate(12L, "CRT-05", 4);
         service.publishModeUpdate(12L, "CRT-05", CartMode.MAINTENANCE);
 
         ArgumentCaptor<String> topicCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<MqttMessage> msgCaptor = ArgumentCaptor.forClass(MqttMessage.class);
-        verify(mqttClient, org.mockito.Mockito.times(3))
+        verify(mqttClient, org.mockito.Mockito.times(2))
                 .publish(topicCaptor.capture(), msgCaptor.capture());
 
         assertEquals(
                 List.of(
                         "packcheck/v1/hotel/12/cart/CRT-05/task",
-                        "packcheck/v1/hotel/12/cart/CRT-05/floor",
                         "packcheck/v1/hotel/12/cart/CRT-05/mode"
                 ),
                 topicCaptor.getAllValues()
@@ -250,8 +201,6 @@ class MqttServiceRoutingTest {
                 () -> service.publishTaskRequest(0L, "CRT-10", 1, "101", TaskType.CHECK_IN));
         assertThrows(IllegalArgumentException.class,
                 () -> service.publishModeUpdate(1L, "CRT/10", CartMode.ACTIVE));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.publishFloorUpdate(1L, "CRT+10", 2));
         verifyNoInteractions(mqttClient);
     }
 

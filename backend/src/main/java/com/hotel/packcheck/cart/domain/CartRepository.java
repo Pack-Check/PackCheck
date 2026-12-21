@@ -15,10 +15,9 @@ public interface CartRepository
             Long hotelId
     );
 
-    boolean existsByCanonicalCartIdAndHotelHotelId(
-            String canonicalCartId,
-            Long hotelId
-    );
+    Optional<Cart> findByCanonicalCartId(String canonicalCartId);
+
+    boolean existsByCanonicalCartId(String canonicalCartId);
 
     /**
      * Used only when explicit legacy MQTT topic compatibility is enabled and no hotelId
@@ -30,6 +29,5 @@ public interface CartRepository
             Long hotelId,
             CartMode mode
     );
-    List<Cart> findAllByHotelHotelId(Long hotelId);
 
 }

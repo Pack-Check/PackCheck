@@ -1,34 +1,29 @@
 package com.hotel.packcheck.hotel.service;
 
-import com.hotel.packcheck.hotel.dto.HotelConfigurationRequest;
-import com.hotel.packcheck.hotel.dto.HotelDetailsUpdateRequest;
-import com.hotel.packcheck.account.domain.Admin;
-import com.hotel.packcheck.floor.domain.Floor;
+import com.hotel.packcheck.account.service.AdminService;
+import com.hotel.packcheck.floor.service.FloorService;
 import com.hotel.packcheck.hotel.domain.Hotel;
-import com.hotel.packcheck.account.domain.AdminRepository;
-import com.hotel.packcheck.floor.domain.FloorRepository;
+import com.hotel.packcheck.hotel.dto.HotelConfigurationRequest;
+import com.hotel.packcheck.hotel.dto.HotelConfigurationResponse;
+import com.hotel.packcheck.hotel.dto.HotelDetailsUpdateRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.dao.DataIntegrityViolationException;
-import com.hotel.packcheck.hotel.dto.HotelConfigurationResponse;
-import org.springframework.security.crypto.password.PasswordEncoder;
+
 @Service
 public class HotelConfigurationService {
 
     private final HotelService hotelService;
-    private final AdminRepository adminRepository;
-    private final FloorRepository floorRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final AdminService adminService;
+    private final FloorService floorService;
+
     public HotelConfigurationService(
             HotelService hotelService,
-            AdminRepository adminRepository,
-            FloorRepository floorRepository,
-            PasswordEncoder passwordEncoder) {
+            AdminService adminService,
+            FloorService floorService) {
 
         this.hotelService = hotelService;
-        this.adminRepository = adminRepository;
-        this.floorRepository = floorRepository;
-        this.passwordEncoder = passwordEncoder;
+        this.adminService = adminService;
+        this.floorService = floorService;
     }
 
     @Transactional
@@ -39,7 +34,7 @@ public class HotelConfigurationService {
                     "Number of floors must be greater than zero."
             );
         }
-        if (adminRepository.existsByEmail(request.getAdminEmail())) {
+        if (adminService.emailExists(request.getAdminEmail())) {
             throw new IllegalArgumentException(
                     "An admin with this email already exists."
             );
@@ -55,26 +50,17 @@ public class HotelConfigurationService {
         Hotel savedHotel =
                 hotelService.createHotel(hotel);
 
-        Admin admin = new Admin();
+        adminService.createAdmin(
+                request.getAdminName(),
+                request.getAdminEmail(),
+                request.getAdminPassword(),
+                savedHotel
+        );
 
-        admin.setName(request.getAdminName());
-        admin.setEmail(request.getAdminEmail());
-        admin.setPassword(passwordEncoder.encode(request.getAdminPassword()));
-        admin.setHotel(savedHotel);
-
-        adminRepository.save(admin);
-
-        for (int floorNumber = 1;
-             floorNumber <= request.getNumberOfFloors();
-             floorNumber++) {
-
-            Floor floor = new Floor();
-
-            floor.setFloorNumber(floorNumber);
-            floor.setHotel(savedHotel);
-
-            floorRepository.save(floor);
-        }
+        floorService.createFloors(
+                savedHotel,
+                request.getNumberOfFloors()
+        );
 
         return new HotelConfigurationResponse(
                 savedHotel.getHotelId(),

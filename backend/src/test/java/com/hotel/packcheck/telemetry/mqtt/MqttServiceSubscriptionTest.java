@@ -70,8 +70,6 @@ class MqttServiceSubscriptionTest {
                 null,
                 null,
                 null,
-                null,
-                null,
                 scheduler
         );
 

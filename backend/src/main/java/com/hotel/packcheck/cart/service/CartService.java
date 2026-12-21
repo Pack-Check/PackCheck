@@ -13,9 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import com.hotel.packcheck.cart.domain.CartMode;
 @Service
 public class CartService {
+
+    public static final String CART_ALREADY_REGISTERED =
+            "This cart ID is already registered.";
 
     private final CartRepository cartRepository;
     private final MqttService mqttService;
@@ -34,13 +38,11 @@ public class CartService {
         String normalizedCartId = normalizeAndValidateNewCartId(cartId);
         String canonicalCartId = canonicalizeCartId(normalizedCartId);
 
-        if (cartRepository.existsByCanonicalCartIdAndHotelHotelId(
-                canonicalCartId,
-                hotel.getHotelId())) {
+        // Cart IDs are unique across all hotels. The message does not say
+        // which hotel owns the cart, so no other hotel's data is revealed.
+        if (cartRepository.existsByCanonicalCartId(canonicalCartId)) {
 
-            throw new IllegalArgumentException(
-                    "Cart is already registered with this hotel."
-            );
+            throw new IllegalArgumentException(CART_ALREADY_REGISTERED);
         }
 
         Cart cart = new Cart();
@@ -55,9 +57,9 @@ public class CartService {
         } catch (DataIntegrityViolationException exception) {
             for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
                 if (cause instanceof ConstraintViolationException constraint
-                        && "uk_cart_hotel".equals(constraint.getConstraintName())) {
+                        && "uk_canonical_cart_id".equalsIgnoreCase(constraint.getConstraintName())) {
                     throw new IllegalArgumentException(
-                            "Cart is already registered with this hotel.",
+                            CART_ALREADY_REGISTERED,
                             exception
                     );
                 }
@@ -163,12 +165,42 @@ public class CartService {
 
     }
 
+    /**
+     * Finds a cart only if it belongs to the given hotel.
+     * Other modules use this instead of CartRepository.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Cart> findCartInHotel(String cartId, Long hotelId) {
+        if (hotelId == null || hotelId <= 0) {
+            return Optional.empty();
+        }
+        return cartRepository.findByCanonicalCartIdAndHotelHotelId(
+                canonicalizeCartId(cartId),
+                hotelId
+        );
+    }
+
+    /**
+     * Finds a cart by its ID in any hotel (cart IDs are globally unique).
+     */
+    @Transactional(readOnly = true)
+    public Optional<Cart> findCart(String cartId) {
+        return cartRepository.findByCanonicalCartId(
+                canonicalizeCartId(cartId)
+        );
+    }
+
     private String normalizeAndValidateNewCartId(String cartId) {
         if (cartId == null || cartId.isBlank()) {
             throw new IllegalArgumentException("Cart ID must not be empty.");
         }
 
         String trimmed = cartId.trim();
+        if (trimmed.length() > Cart.MAX_CART_ID_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Cart ID must be at most " + Cart.MAX_CART_ID_LENGTH + " characters."
+            );
+        }
         for (int i = 0; i < trimmed.length(); i++) {
             char ch = trimmed.charAt(i);
             if (Character.isWhitespace(ch) || Character.isISOControl(ch)

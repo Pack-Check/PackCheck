@@ -28,6 +28,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import com.hotel.packcheck.cart.domain.CartRepository;
 import com.hotel.packcheck.hotel.domain.HotelRepository;
@@ -79,19 +80,29 @@ class CartHotelScopingIntegrationTest {
     private BellboyHeadAuthenticationService bellboyHeadAuthenticationService;
 
     @Test
-    void cartsAreScopedAndReusedSafelyAcrossMultipleHotelsInDatabase() {
+    void cartBelongsToOneHotelAndStaysIsolated() {
         Hotel hotelA = saveHotel("Grand Hotel A");
         Hotel hotelB = saveHotel("Royal Hotel B");
 
         CartResponse cartA = cartService.addCart("CRT-01", hotelA);
-        CartResponse cartB = cartService.addCart("CRT-01", hotelB);
+        CartResponse cartB = cartService.addCart("CRT-02", hotelB);
 
         assertEquals("CRT-01", cartA.getCartId());
-        assertEquals("CRT-01", cartB.getCartId());
+        assertEquals("CRT-02", cartB.getCartId());
 
-        // Same hotel canonical duplicate still rejected
+        // A cart registered to hotel A cannot be added to hotel B (or again to A)
+        IllegalArgumentException otherHotel = assertThrows(IllegalArgumentException.class,
+                () -> cartService.addCart(" crt-01 ", hotelB));
+        assertEquals(CartService.CART_ALREADY_REGISTERED, otherHotel.getMessage());
         assertThrows(IllegalArgumentException.class,
-                () -> cartService.addCart(" crt-01 ", hotelA));
+                () -> cartService.addCart("CRT-01", hotelA));
+
+        // Hotel B cannot change or remove hotel A's cart
+        assertThrows(IllegalArgumentException.class,
+                () -> cartService.updateCartMode("CRT-01", hotelB.getHotelId(), CartMode.MAINTENANCE));
+        assertThrows(IllegalArgumentException.class,
+                () -> cartService.removeCart("CRT-01", hotelB.getHotelId()));
+        assertTrue(cartService.findCartInHotel("CRT-01", hotelB.getHotelId()).isEmpty());
 
         // Listing, counts, mode updates, and removal remain isolated per hotel
         List<CartResponse> aList = cartService.getCartsByHotel(hotelA.getHotelId());
@@ -149,7 +160,7 @@ class CartHotelScopingIntegrationTest {
     private CartRepository cartRepository;
 
     @Test
-    void databaseEnforcesUniquenessPerHotelAndAllowsReuseAcrossHotels() {
+    void databaseRejectsSameCartIdInAnotherHotel() {
         Hotel hotelA = saveHotel("Constraint Hotel A");
         Hotel hotelB = saveHotel("Constraint Hotel B");
 
@@ -158,16 +169,12 @@ class CartHotelScopingIntegrationTest {
         c1.setHotel(hotelA);
         cartRepository.saveAndFlush(c1);
 
-        com.hotel.packcheck.cart.domain.Cart c2 = new com.hotel.packcheck.cart.domain.Cart();
-        c2.setCartId("CRT-77");
-        c2.setHotel(hotelB);
-        cartRepository.saveAndFlush(c2);
-
-        com.hotel.packcheck.cart.domain.Cart duplicateInHotelA = new com.hotel.packcheck.cart.domain.Cart();
-        duplicateInHotelA.setCartId(" crt-77 ");
-        duplicateInHotelA.setHotel(hotelA);
+        // Bypasses CartService on purpose: the database itself must refuse it
+        com.hotel.packcheck.cart.domain.Cart sameIdOtherHotel = new com.hotel.packcheck.cart.domain.Cart();
+        sameIdOtherHotel.setCartId(" crt-77 ");
+        sameIdOtherHotel.setHotel(hotelB);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-                () -> cartRepository.saveAndFlush(duplicateInHotelA));
+                () -> cartRepository.saveAndFlush(sameIdOtherHotel));
     }
 
     private Hotel saveHotel(String name) {

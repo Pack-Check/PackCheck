@@ -7,10 +7,8 @@ import com.hotel.packcheck.cart.domain.CartMode;
 import com.hotel.packcheck.dispatch.domain.TaskType;
 import com.hotel.packcheck.dispatch.exception.TaskRejectedException;
 import com.hotel.packcheck.cart.domain.CartRepository;
-import com.hotel.packcheck.telemetry.state.CartFloorStateService;
 import com.hotel.packcheck.telemetry.websocket.CartWebSocketService;
 import com.hotel.packcheck.telemetry.firebase.FirebaseRealtimeService;
-import com.hotel.packcheck.floor.service.FloorConfigurationService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.eclipse.paho.mqttv5.client.IMqttToken;
@@ -54,9 +52,7 @@ public class MqttService implements MqttCallback {
 
     private final MqttConfig mqttConfig;
     private final CartRepository cartRepository;
-    private final FloorConfigurationService floorConfigurationService;
     private final ObjectMapper objectMapper;
-    private final CartFloorStateService cartFloorStateService;
     private final FirebaseRealtimeService firebaseRealtimeService;
     private final CartWebSocketService cartWebSocketService;
 
@@ -82,18 +78,14 @@ public class MqttService implements MqttCallback {
 
     public MqttService(
             MqttConfig mqttConfig,
-            FloorConfigurationService floorConfigurationService,
             ObjectMapper objectMapper,
             FirebaseRealtimeService firebaseRealtimeService,
-            CartFloorStateService cartFloorStateService,
             CartRepository cartRepository) {
 
         this(
                 mqttConfig,
-                floorConfigurationService,
                 objectMapper,
                 firebaseRealtimeService,
-                cartFloorStateService,
                 cartRepository,
                 null,
                 new ExecutorRetryScheduler()
@@ -103,19 +95,15 @@ public class MqttService implements MqttCallback {
     @Autowired
     public MqttService(
             MqttConfig mqttConfig,
-            FloorConfigurationService floorConfigurationService,
             ObjectMapper objectMapper,
             FirebaseRealtimeService firebaseRealtimeService,
-            CartFloorStateService cartFloorStateService,
             CartRepository cartRepository,
             CartWebSocketService cartWebSocketService) {
 
         this(
                 mqttConfig,
-                floorConfigurationService,
                 objectMapper,
                 firebaseRealtimeService,
-                cartFloorStateService,
                 cartRepository,
                 cartWebSocketService,
                 new ExecutorRetryScheduler()
@@ -124,19 +112,15 @@ public class MqttService implements MqttCallback {
 
     MqttService(
             MqttConfig mqttConfig,
-            FloorConfigurationService floorConfigurationService,
             ObjectMapper objectMapper,
             FirebaseRealtimeService firebaseRealtimeService,
-            CartFloorStateService cartFloorStateService,
             CartRepository cartRepository,
             SubscriptionRetryScheduler retryScheduler) {
 
         this(
                 mqttConfig,
-                floorConfigurationService,
                 objectMapper,
                 firebaseRealtimeService,
-                cartFloorStateService,
                 cartRepository,
                 null,
                 retryScheduler
@@ -145,19 +129,15 @@ public class MqttService implements MqttCallback {
 
     private MqttService(
             MqttConfig mqttConfig,
-            FloorConfigurationService floorConfigurationService,
             ObjectMapper objectMapper,
             FirebaseRealtimeService firebaseRealtimeService,
-            CartFloorStateService cartFloorStateService,
             CartRepository cartRepository,
             CartWebSocketService cartWebSocketService,
             SubscriptionRetryScheduler retryScheduler) {
 
         this.mqttConfig = mqttConfig;
-        this.floorConfigurationService = floorConfigurationService;
         this.objectMapper = objectMapper;
         this.firebaseRealtimeService = firebaseRealtimeService;
-        this.cartFloorStateService = cartFloorStateService;
         this.cartRepository = cartRepository;
         this.cartWebSocketService = cartWebSocketService;
         this.retryScheduler = retryScheduler;
@@ -376,36 +356,12 @@ public class MqttService implements MqttCallback {
                             ? cart.getCartId()
                             : topicCartId;
 
-            Integer floor =
-                    floorConfigurationService
-                            .getFloorFromScannedBssids(
-                                    hotelId,
-                                    status.getBssids()
-                            );
-
-            if (floor == null) {
-                floor = cartFloorStateService.getLastKnownFloor(hotelId, resolvedCartId);
-            }
-
-            if (cartFloorStateService.hasFloorChanged(
-                    hotelId,
-                    resolvedCartId,
-                    floor)) {
-
-                if (parsedTopic.legacy()) {
-                    publishLegacyFloorUpdate(topicCartId, floor);
-                } else {
-                    publishFloorUpdate(
-                            hotelId,
-                            topicCartId,
-                            floor
-                    );
-                }
-            }
+            // Floor is not resolved here any more: the BSSID lookup was removed
+            // (carts use BLE beacons). Phase 3 reads "floor" from the status payload.
 
             log.debug(
-                    "Cart status hotel={} cart={} floor={} taskStatus={} occupancy={} motion={} battery={}",
-                    hotelId, resolvedCartId, floor, status.getTaskStatus(),
+                    "Cart status hotel={} cart={} taskStatus={} occupancy={} motion={} battery={}",
+                    hotelId, resolvedCartId, status.getTaskStatus(),
                     status.getOccupancy(), status.getMotion(), status.getBattery());
 
             String taskId = normalizeOptionalText(status.getTaskId());
@@ -423,13 +379,6 @@ public class MqttService implements MqttCallback {
                     "cartId",
                     resolvedCartId
             );
-
-            if (floor != null) {
-                firebaseStatus.put(
-                        "floor",
-                        floor
-                );
-            }
 
             firebaseStatus.put(
                     "taskStatus",
@@ -476,7 +425,6 @@ public class MqttService implements MqttCallback {
                 CartWebSocketStatus wsStatus = new CartWebSocketStatus();
                 wsStatus.setHotelId(hotelId);
                 wsStatus.setCartId(resolvedCartId);
-                wsStatus.setFloor(floor);
                 wsStatus.setTaskStatus(status.getTaskStatus());
                 wsStatus.setOccupancy(status.getOccupancy());
                 wsStatus.setMotion(status.getMotion());
@@ -1079,42 +1027,6 @@ public class MqttService implements MqttCallback {
     private record TaskAckResult(boolean rejected, String reason, String taskStatus) {
     }
 
-    public void publishFloorUpdate(
-            Long hotelId,
-            String cartId,
-            int floor) {
-
-        String topic = buildHotelCartTopic(hotelId, cartId, "floor");
-        String payload = buildFloorUpdatePayload(floor);
-
-        publishJson(
-                topic,
-                payload,
-                "FLOOR UPDATE PUBLISHED",
-                "Unable to send floor update to cart",
-                false
-        );
-    }
-
-    private void publishLegacyFloorUpdate(
-            String cartId,
-            int floor) {
-
-        String topic =
-                "packcheck/v1/cart/"
-                        + validateCartIdSegment(cartId)
-                        + "/floor";
-        String payload = buildFloorUpdatePayload(floor);
-
-        publishJson(
-                topic,
-                payload,
-                "FLOOR UPDATE PUBLISHED",
-                "Unable to send floor update to cart",
-                false
-        );
-    }
-
     public void publishModeUpdate(
             Long hotelId,
             String cartId,
@@ -1141,14 +1053,6 @@ public class MqttService implements MqttCallback {
                 "Unable to send mode update to cart",
                 false
         );
-    }
-
-    private static String buildFloorUpdatePayload(int floor) {
-        return """
-                {
-                    "floor": %d
-                }
-                """.formatted(floor);
     }
 
     private void publishJson(

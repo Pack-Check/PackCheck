@@ -12,7 +12,7 @@ class MqttServicePayloadTest {
     @Test
     void roomValueWithQuotesAndBackslashesProducesValidJson() throws Exception {
         ObjectMapper objectMapper = new ObjectMapper();
-        MqttService service = new MqttService(null, null, objectMapper, null, null, null);
+        MqttService service = new MqttService(null, objectMapper, null, null);
 
         String room = "Room \"101\"\\path";
         String payload = service.buildTaskRequestPayload(3, room, TaskType.CHECK_IN);
@@ -37,9 +37,7 @@ class MqttServicePayloadTest {
     void nullTaskTypeIsRejected() {
         MqttService service = new MqttService(
                 null,
-                null,
                 new ObjectMapper(),
-                null,
                 null,
                 null
         );
@@ -53,7 +51,7 @@ class MqttServicePayloadTest {
     @Test
     void taskIdIsIncludedInPayloadAndBoundedToFirmwareLimit() throws Exception {
         ObjectMapper objectMapper = new ObjectMapper();
-        MqttService service = new MqttService(null, null, objectMapper, null, null, null);
+        MqttService service = new MqttService(null, objectMapper, null, null);
 
         String taskId = "3f2b8c1e-6d4a-4b7e-9a1c-2e5f7d9b0a12";
         String payload = service.buildTaskRequestPayload(4, "Room 402", TaskType.CHECK_OUT, taskId);

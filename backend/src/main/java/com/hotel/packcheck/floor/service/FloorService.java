@@ -8,6 +8,9 @@ import com.hotel.packcheck.floor.domain.FloorRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Service
 public class FloorService {
 
@@ -15,6 +18,35 @@ public class FloorService {
 
     public FloorService(FloorRepository floorRepository) {
         this.floorRepository = floorRepository;
+    }
+
+    /**
+     * Creates floors 1..numberOfFloors for a newly configured hotel.
+     */
+    @Transactional
+    public void createFloors(
+            Hotel hotel,
+            int numberOfFloors) {
+
+        if (numberOfFloors <= 0) {
+            throw new IllegalArgumentException(
+                    "Number of floors must be greater than zero."
+            );
+        }
+
+        List<Floor> floors = new ArrayList<>(numberOfFloors);
+
+        for (int floorNumber = 1;
+             floorNumber <= numberOfFloors;
+             floorNumber++) {
+
+            Floor floor = new Floor();
+            floor.setFloorNumber(floorNumber);
+            floor.setHotel(hotel);
+            floors.add(floor);
+        }
+
+        floorRepository.saveAll(floors);
     }
 
     @Transactional

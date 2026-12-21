@@ -7,7 +7,16 @@ import lombok.Setter;
 import com.hotel.packcheck.hotel.domain.Hotel;
 
 @Entity
-@Table(name = "bellboy_heads")
+@Table(
+        name = "bellboy_heads",
+        uniqueConstraints = {
+                // One bell desk account per hotel.
+                @UniqueConstraint(
+                        name = "uk_bellboy_head_hotel",
+                        columnNames = "hotel_id"
+                )
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor

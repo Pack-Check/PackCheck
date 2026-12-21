@@ -1,7 +1,5 @@
 package com.hotel.packcheck.telemetry.mqtt;
 
-import java.util.List;
-
 public class CartStatusMessage {
 
     private Long hotelId;
@@ -12,7 +10,6 @@ public class CartStatusMessage {
     private String occupancy;
     private String motion;
     private int battery;
-    private List<BssidReading> bssids;
 
     public Long getHotelId() {
         return hotelId;
@@ -76,13 +73,6 @@ public class CartStatusMessage {
 
     public void setBattery(int battery) {
         this.battery = battery;
-    }
-    public List<BssidReading> getBssids() {
-        return bssids;
-    }
-
-    public void setBssids(List<BssidReading> bssids) {
-        this.bssids = bssids;
     }
 
 
