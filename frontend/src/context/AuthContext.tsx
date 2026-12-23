@@ -448,7 +448,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       abortController.abort();
       unsubscribes.forEach((unsub) => unsub());
     };
-  }, [user, hotelConfig.hotelId]);
+  }, [user, hotelConfig.hotelId, hotelConfig.hotelName]);
 
   const login = (id: string, name: string, role: "admin" | "manager", hotelName?: string, hotelId?: number, rememberMe = false) => {
     const newUser: User = { id, name, role };
