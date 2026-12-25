@@ -190,6 +190,7 @@ describe("Issue #49 — Preserve cached carts on /packcheck/carts sync failure",
     { description: "an entry without a cartId", payload: [{}] },
     { description: "a null entry", payload: [null] },
     { description: "a blank cartId", payload: [{ cartId: "   " }] },
+    { description: "an unsupported mode", payload: [{ cartId: "CRT-03", mode: "BROKEN" }] },
     {
       description: "a malformed entry mixed with a valid cart",
       payload: [{ cartId: "CRT-03" }, {}],
@@ -313,12 +314,15 @@ describe("Issue #49 — Preserve cached carts on /packcheck/carts sync failure",
 
   it("AuthContext delegates /packcheck/carts sync to fetchRegisteredCarts and preserves cache on failure", () => {
     const authContext = readSrc("context", "AuthContext.tsx");
+    const failureHandler = authContext.match(/onFailure: \(status\) => \{([\s\S]*?)\n          \},/)?.[1] ?? "";
 
     expect(authContext).toMatch(/fetchRegisteredCarts\(\{/);
     expect(authContext).toMatch(/applyCartSyncOutcome\(outcome,\s*\{/);
     expect(authContext).toMatch(/setCartSyncError\(true\)/);
     expect(authContext).toMatch(/setCartSyncError\(false\)/);
     expect(authContext).toMatch(/cartSyncError:\s*boolean/);
+    expect(authContext).toMatch(/cachedCarts\.map\(\(cart\) => \(\{\s*cartId: cart\.id,\s*mode: cart\.status === "Maintenance" \? "MAINTENANCE" : "ACTIVE"/);
+    expect(failureHandler).toMatch(/registeredCartsLoaded = true;\s*refreshLiveCartStatuses\(\);\s*reconcileRegisteredCarts\(\);/);
     expect(authContext).not.toMatch(/\.catch\(\(\)\s*=>\s*\{\s*if \(!activeSession\) return;\s*registeredCarts = \[\];/);
   });
 });

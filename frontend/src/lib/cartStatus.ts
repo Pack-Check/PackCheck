@@ -2,7 +2,7 @@ import type { Cart } from "@/lib/mockDb";
 
 export interface RegisteredCartRecord {
   cartId: string;
-  mode?: string;
+  mode?: "ACTIVE" | "MAINTENANCE";
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -211,7 +211,7 @@ export function isBackendCartRecord(value: unknown): value is RegisteredCartReco
   return isRecord(value)
     && typeof value.cartId === "string"
     && value.cartId.trim().length > 0
-    && (value.mode === undefined || typeof value.mode === "string");
+    && (value.mode === undefined || value.mode === "ACTIVE" || value.mode === "MAINTENANCE");
 }
 
 /**

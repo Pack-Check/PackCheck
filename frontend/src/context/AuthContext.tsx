@@ -36,6 +36,7 @@ import {
   isRecord,
   parsePositiveHotelId,
   reconcileSyncedCarts,
+  type RegisteredCartRecord,
 } from "@/lib/cartStatus";
 import { API_BASE_URL } from "@/lib/apiConfig";
 import {
@@ -291,7 +292,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribes: Array<() => void> = [];
     let activeSession = true;
     const abortController = new AbortController();
-    let registeredCarts: Array<{ cartId: string; mode?: string }> = [];
     let registeredCartsLoaded = false;
     let latestCartStatusSnapshot: Record<string, unknown> = {};
     const liveStatusByCart = new Map<string, Record<string, unknown>>();
@@ -308,6 +308,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       hotelId: effectiveHotelId,
       hotelName: hotelConfig.hotelName || (typeof window !== "undefined" ? getAuthHotelName() : null),
     };
+    const cachedCarts = getCarts(activeScope);
+    let registeredCarts: RegisteredCartRecord[] = cachedCarts.map((cart) => ({
+      cartId: cart.id,
+      mode: cart.status === "Maintenance" ? "MAINTENANCE" : "ACTIVE",
+    }));
 
     const reconcileRegisteredCarts = () => {
       if (!registeredCartsLoaded) return;
@@ -315,7 +320,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const reconciled = reconcileSyncedCarts(
           registeredCarts,
           liveStatusByCart,
-          prev,
+          prev.length > 0 ? prev : cachedCarts,
           true
         );
         saveCarts(reconciled, activeScope);
@@ -436,6 +441,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.warn(
               `Failed to sync registered carts${status !== undefined ? ` (HTTP ${status})` : ""}; preserving cached carts.`
             );
+            registeredCartsLoaded = true;
+            refreshLiveCartStatuses();
+            reconcileRegisteredCarts();
           },
         });
       });
