@@ -2,7 +2,7 @@ import type { Cart } from "@/lib/mockDb";
 
 export interface RegisteredCartRecord {
   cartId: string;
-  mode?: string;
+  mode?: "ACTIVE" | "MAINTENANCE";
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -205,4 +205,87 @@ export function reconcileSyncedCarts(
       battery: 100,
     };
   });
+}
+
+export function isBackendCartRecord(value: unknown): value is RegisteredCartRecord {
+  return isRecord(value)
+    && typeof value.cartId === "string"
+    && value.cartId.trim().length > 0
+    && (value.mode === undefined || value.mode === "ACTIVE" || value.mode === "MAINTENANCE");
+}
+
+/**
+ * Parses the JSON body of GET /packcheck/carts.
+ * Returns a validated list only when the payload is a JSON array and every
+ * entry is valid (an empty array is valid and clears carts). Returns null for
+ * non-array or malformed payloads.
+ */
+export function parseRegisteredCartsPayload(payload: unknown): RegisteredCartRecord[] | null {
+  if (!Array.isArray(payload)) {
+    return null;
+  }
+
+  const carts: RegisteredCartRecord[] = [];
+  for (const cart of payload) {
+    if (!isBackendCartRecord(cart)) {
+      return null;
+    }
+    carts.push(cart);
+  }
+  return carts;
+}
+
+export interface CartSyncOutcome {
+  ok: boolean;
+  carts: RegisteredCartRecord[] | null;
+  status?: number;
+}
+
+/**
+ * Fetches GET /packcheck/carts and returns a validated outcome.
+ * Network errors, non-2xx responses, invalid JSON, and non-array bodies all
+ * return `{ ok: false, carts: null }` so callers preserve cached carts.
+ */
+export async function fetchRegisteredCarts(options: {
+  url: string;
+  token: string;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<CartSyncOutcome> {
+  const doFetch = options.fetchImpl ?? fetch;
+  try {
+    const res = await doFetch(options.url, {
+      headers: { Authorization: `Bearer ${options.token}` },
+      signal: options.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, carts: null, status: res.status };
+    }
+    const payload: unknown = await res.json();
+    const parsed = parseRegisteredCartsPayload(payload);
+    if (parsed === null) {
+      return { ok: false, carts: null, status: res.status };
+    }
+    return { ok: true, carts: parsed, status: res.status };
+  } catch {
+    return { ok: false, carts: null };
+  }
+}
+
+/**
+ * Applies a CartSyncOutcome without overwriting cached/in-memory state or
+ * marking the registry loaded when synchronization failed.
+ */
+export function applyCartSyncOutcome(
+  outcome: CartSyncOutcome,
+  callbacks: {
+    onSuccess: (carts: RegisteredCartRecord[]) => void;
+    onFailure: (status?: number) => void;
+  }
+): void {
+  if (!outcome.ok || outcome.carts === null) {
+    callbacks.onFailure(outcome.status);
+    return;
+  }
+  callbacks.onSuccess(outcome.carts);
 }
