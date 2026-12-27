@@ -39,10 +39,19 @@ enum class State : uint8_t {
     Connected,
 };
 
+struct Stats {
+    uint32_t connects;          // successful MQTT_EVENT_CONNECTED events
+    uint32_t disconnects;       // lost connections (broker drop or Wi-Fi loss while connected)
+    uint32_t enqueue_failures;  // esp_mqtt_client_enqueue() returned < 0
+    uint32_t queued;            // task events currently waiting in the offline queue
+    uint32_t dropped_oldest;    // offline queue overflows (oldest event evicted)
+};
+
 void  init();
 void  update();          // NET task, every ~50 ms
 State state();
 bool  connected();
+Stats stats();           // snapshot safe to read from any task
 const char* name(State s);
 bool  goodbye_done();    // update restart: offline message sent, disconnected
 

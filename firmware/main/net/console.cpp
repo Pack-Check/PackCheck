@@ -9,6 +9,7 @@
 #include "net/ota.h"
 #include "core/app_task.h"
 #include "core/power.h"
+#include "core/system_info.h"
 #include "drivers/buzzer.h"
 #include "services/beacons.h"
 #include "services/ble_scan.h"
@@ -138,7 +139,20 @@ void cmd_show()
     printf("  Password : %s\n", c.pass[0] ? "(set)" : "(not set)");
     printf("  Wi-Fi    : %s", wifi::name(wifi::status()));
     if (wifi::connected()) printf(" (%d dBm)", wifi::rssi());
-    printf("\n  MQTT     : %s\n", mqtt_link::name(mqtt_link::state()));
+    mqtt_link::Stats ms = mqtt_link::stats();
+    printf("\n  MQTT     : %s (c=%lu d=%lu q=%lu ef=%lu dr=%lu)\n",
+           mqtt_link::name(mqtt_link::state()),
+           (unsigned long)ms.connects,
+           (unsigned long)ms.disconnects,
+           (unsigned long)ms.queued,
+           (unsigned long)ms.enqueue_failures,
+           (unsigned long)ms.dropped_oldest);
+    printf("  Reset    : %s | RAM %u KB (min %u, max %u) | PSRAM %u KB\n",
+           system_info::reset_reason_text(),
+           (unsigned)(system_info::free_internal_ram() / 1024),
+           (unsigned)(system_info::min_free_internal_ram() / 1024),
+           (unsigned)(system_info::largest_free_internal_ram() / 1024),
+           (unsigned)(system_info::free_psram() / 1024));
     int f = floor_detect::current();
     if (f >= 0) printf("  Floor    : %d", f); else printf("  Floor    : unknown");
     printf(" (threshold %d dBm)\n", floor_detect::threshold());
