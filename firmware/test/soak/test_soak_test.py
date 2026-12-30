@@ -89,6 +89,22 @@ class SoakAnalyzerTests(unittest.TestCase):
         report = soak_test.analyze_log_lines(lines, target_hours=24.0)
         self.assertEqual(report["checks"]["mqtt_recovery"]["status"], "FAIL")
 
+    def test_disconnect_before_hello_fails_status_continuity(self) -> None:
+        for loss_line in (
+            "[2026-12-27T00:00:06.000Z] W (6000) mqtt: DISCONNECTED: reconnecting in 5 s",
+            "[2026-12-27T00:00:06.000Z] W (6000) mqtt: Wi-Fi down: MQTT paused",
+        ):
+            with self.subTest(loss_line=loss_line):
+                lines = [
+                    "[2026-12-27T00:00:00.000Z] I (100) sysinfo: PackCheck cart firmware",
+                    "[2026-12-27T00:00:00.060Z] I (160) sysinfo: Last reset  : POWER_ON",
+                    "[2026-12-27T00:00:05.000Z] I (5000) mqtt: CONNECTED to broker.example:8883 as \"h1-CRT01\"",
+                    loss_line,
+                ]
+                report = soak_test.analyze_log_lines(lines, target_hours=24.0)
+                self.assertEqual(report["mqtt"]["missing_hellos"], 1)
+                self.assertEqual(report["checks"]["status_continuity"]["status"], "FAIL")
+
     def test_secret_redaction_strips_credentials(self) -> None:
         password = "fixture" + "-password"
         token = "fixture" + "-token"

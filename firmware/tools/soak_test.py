@@ -219,12 +219,16 @@ def analyze_log_lines(
         elif MQTT_DISCONNECTED_RE.search(body):
             mqtt_disconnects += 1
             mqtt_currently_connected = False
+            if awaiting_hello_after_connect:
+                missing_hellos += 1
             awaiting_hello_after_connect = False
         elif WIFI_DOWN_RE.search(body):
             wifi_pauses += 1
             if mqtt_currently_connected:
                 mqtt_disconnects += 1
             mqtt_currently_connected = False
+            if awaiting_hello_after_connect:
+                missing_hellos += 1
             awaiting_hello_after_connect = False
         elif OFFLINE_KEPT_RE.search(body):
             offline_kept += 1
@@ -750,7 +754,7 @@ def run_simulation(
                 now_ms += 2000
                 sim.tick(fmt_ts(now_s), now_ms)
             elif mode == 2:
-                # Controlled Wi-Fi outage + flap during HELLO_WAIT_MS
+                # Controlled Wi-Fi outage + reconnect flap after hello recovery
                 sim.on_disconnect(fmt_ts(now_s), wifi_down=True)
                 tid = f"SIM-{task_seq + 1}"
                 task_seq += 1
@@ -762,7 +766,10 @@ def run_simulation(
                 now_s += 5
                 now_ms += 5000
                 sim.on_connect(fmt_ts(now_s), now_ms)
-                # Flap disconnect before HELLO_WAIT_MS expires
+                now_s += 2
+                now_ms += 2000
+                sim.tick(fmt_ts(now_s), now_ms)
+                # A second disconnect after the post-connect hello was sent
                 now_s += 1
                 now_ms += 1000
                 sim.on_disconnect(fmt_ts(now_s), wifi_down=False)
