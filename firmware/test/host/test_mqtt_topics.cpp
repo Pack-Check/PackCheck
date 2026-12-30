@@ -103,3 +103,51 @@ TEST(invalid_identifiers_or_short_buffers_are_rejected)
     CHECK(!logic::build_cart_topic(topic, sizeof topic, "1", "CRT-01", ""));
     CHECK(!logic::build_cart_topic(topic, sizeof topic, "1", "CRT-01", "+"));
 }
+
+TEST(deterministic_per_cart_mqtt_usernames_are_hotel_and_cart_scoped)
+{
+    char u1[logic::MQTT_USER_SIZE];
+    char u2[logic::MQTT_USER_SIZE];
+    char small_buf[10];
+
+    CHECK(logic::build_mqtt_username(u1, sizeof u1, "1", "CRT012026"));
+    CHECK_EQ(std::strcmp(u1, "cart-h1-CRT012026"), 0);
+
+    CHECK(logic::build_mqtt_username(u2, sizeof u2, "2", "CRT012026"));
+    CHECK_EQ(std::strcmp(u2, "cart-h2-CRT012026"), 0);
+    CHECK(std::strcmp(u1, u2) != 0);
+
+    // Reject missing hotel_id, invalid ids, or short buffers
+    CHECK(!logic::build_mqtt_username(u1, sizeof u1, "", "CRT-01"));
+    CHECK(!logic::build_mqtt_username(u1, sizeof u1, nullptr, "CRT-01"));
+    CHECK(!logic::build_mqtt_username(u1, sizeof u1, "0", "CRT-01"));
+    CHECK(!logic::build_mqtt_username(u1, sizeof u1, "1", "CRT/01"));
+    CHECK(!logic::build_mqtt_username(small_buf, sizeof small_buf, "1", "CRT-01"));
+}
+
+TEST(shared_or_mismatched_cart_usernames_are_rejected)
+{
+    CHECK(logic::is_valid_cart_username("cart-h7-CRT-01", "7", "CRT-01"));
+
+    CHECK(!logic::is_valid_cart_username(nullptr, "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("shared", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("packcheck-backend", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("packcheck-ota", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("cart-h8-CRT-01", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("cart-h7-CRT-02", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("cart-h7-crt-01", "7", "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("h7-CRT-01", "7", "CRT-01"));
+}
+
+TEST(cart_password_rejects_empty_short_and_whitespace_only_values)
+{
+    CHECK(logic::is_valid_cart_password("a1b2c3d4e5f6"));
+    CHECK(logic::is_valid_cart_password("correct-horse-battery"));
+
+    CHECK(!logic::is_valid_cart_password(nullptr));
+    CHECK(!logic::is_valid_cart_password(""));
+    CHECK(!logic::is_valid_cart_password("short"));
+    CHECK(!logic::is_valid_cart_password("12345678901"));
+    CHECK(!logic::is_valid_cart_password("            "));
+}

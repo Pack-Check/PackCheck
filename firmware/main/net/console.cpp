@@ -10,6 +10,7 @@
 #include "core/app_task.h"
 #include "core/power.h"
 #include "core/system_info.h"
+#include "logic/mqtt_topics.h"
 #include "drivers/buzzer.h"
 #include "services/beacons.h"
 #include "services/ble_scan.h"
@@ -113,6 +114,7 @@ void cmd_help()
     printf("\nCommands:\n"
            "  show                     hotel/cart ID, broker, firmware, Wi-Fi, MQTT, floor\n"
            "  provision                set hotel ID, cart ID, broker host/port, MQTT login\n"
+           "  mqtt-rotate              rotate only MQTT password/username (keeps other settings)\n"
            "  clear                    erase the provisioning\n"
            "  beacon scan              list BLE devices heard for 10 s (copy MACs)\n"
            "  beacon list              beacons registered by MAC\n"
@@ -134,7 +136,12 @@ void cmd_show()
     printf("  Firmware : %s\n", esp_app_get_description()->version);
     printf("  Hotel ID : %s\n", c.hotel_id[0] ? c.hotel_id : "(not set - legacy topics)");
     printf("  Cart ID  : %s\n", c.cart_id[0] ? c.cart_id : "(not set)");
+    char client_id[logic::MQTT_CLIENT_SIZE] = "(not set)";
+    if (c.cart_id[0]) {
+        logic::build_mqtt_client_id(client_id, sizeof client_id, c.hotel_id, c.cart_id);
+    }
     printf("  Broker   : %s:%u\n", c.host[0] ? c.host : "(not set)", c.port);
+    printf("  ClientID : %s\n", client_id);
     printf("  Username : %s\n", c.user[0] ? c.user : "(not set)");
     printf("  Password : %s\n", c.pass[0] ? "(set)" : "(not set)");
     printf("  Wi-Fi    : %s", wifi::name(wifi::status()));
@@ -394,9 +401,23 @@ void cmd_provision()
            && ask("Cart ID (letters, digits, - _)", cur.cart_id, c.cart_id, sizeof c.cart_id,
                   false, cart_config::valid_cart_id)
            && ask("Broker host", cur.host, c.host, sizeof c.host, false, cart_config::valid_host)
-           && ask("Broker port", cur_port, port, sizeof port, false, valid_port)
-           && ask("MQTT username", cur.user, c.user, sizeof c.user, false, any)
-           && ask("MQTT password", cur.pass, c.pass, sizeof c.pass, true, any);
+           && ask("Broker port", cur_port, port, sizeof port, false, valid_port);
+    if (ok) {
+        char expected_user[logic::MQTT_USER_SIZE] = "";
+        logic::build_mqtt_username(expected_user, sizeof expected_user, c.hotel_id, c.cart_id);
+        printf("Expected unique MQTT username: %s\n", expected_user);
+        const char* default_user = cart_config::valid_mqtt_username(c.hotel_id, c.cart_id, cur.user)
+                                 ? cur.user : expected_user;
+        for (;;) {
+            if (!ask("MQTT username", default_user, c.user, sizeof c.user, false, any)) { ok = false; break; }
+            if (cart_config::valid_mqtt_username(c.hotel_id, c.cart_id, c.user)) break;
+            printf("  must match %s (no shared credentials)\n", expected_user);
+        }
+    }
+    if (ok) {
+        ok = ask("MQTT password (min 12 chars)", cur.pass, c.pass, sizeof c.pass,
+                 true, cart_config::valid_mqtt_password);
+    }
     if (!ok) { printf("Cancelled, nothing changed.\n"); mute(false); return; }
     c.port = (uint16_t)atoi(port);
 
@@ -414,6 +435,58 @@ void cmd_provision()
     else                      printf("SAVE FAILED (see log).\n\n");
     mute(false);
     ESP_LOGI(TAG, "Provisioning updated: hotel %s, cart \"%s\"", c.hotel_id, c.cart_id);
+}
+
+void cmd_mqtt_rotate()
+{
+    mute(true);
+    cart_config::Config cur = cart_config::get();
+    if (!cur.cart_id[0]) {
+        printf("Cart is not provisioned yet. Run 'provision' first.\n\n");
+        mute(false);
+        return;
+    }
+    char expected_user[logic::MQTT_USER_SIZE] = "";
+    bool has_hotel = cur.hotel_id[0] != 0;
+    if (has_hotel) {
+        logic::build_mqtt_username(expected_user, sizeof expected_user, cur.hotel_id, cur.cart_id);
+    }
+    printf("\n=== ROTATE MQTT CREDENTIALS (keeps hotel, cart, broker, Wi-Fi, calibration) ===\n");
+    if (has_hotel) {
+        printf("  Identity : %s (fixed for hotel %s / cart %s)\n",
+               expected_user, cur.hotel_id, cur.cart_id);
+    }
+    char new_user[sizeof cur.user] = "";
+    char new_pass[sizeof cur.pass] = "";
+    if (!has_hotel) {
+        if (!ask("MQTT username", cur.user, new_user, sizeof new_user, false, any)) {
+            printf("Cancelled, nothing changed.\n");
+            mute(false);
+            return;
+        }
+    } else {
+        snprintf(new_user, sizeof new_user, "%s", expected_user);
+    }
+    if (!ask("New MQTT password (min 12 chars)", "", new_pass, sizeof new_pass,
+             true, cart_config::valid_mqtt_password)) {
+        printf("Cancelled, nothing changed.\n");
+        mute(false);
+        return;
+    }
+    printf("Apply rotated credentials? (yes/no): ");
+    fflush(stdout);
+    char yn[8];
+    if (read_line(yn, sizeof yn, false, FIELD_TIMEOUT) < 0 || strcmp(yn, "yes") != 0) {
+        printf("Not changed.\n");
+        mute(false);
+        return;
+    }
+    if (cart_config::rotate_credentials(new_user, new_pass)) {
+        printf("Rotated. Reconnecting with new credentials...\n\n");
+    } else {
+        printf("ROTATION FAILED (see log).\n\n");
+    }
+    mute(false);
 }
 
 void cmd_clear()
@@ -449,6 +522,7 @@ void console_task(void*)
         if      (is(0, "help") && nw == 1)      cmd_help();
         else if (is(0, "show") && nw == 1)      cmd_show();
         else if (is(0, "provision") && nw == 1) cmd_provision();
+        else if (is(0, "mqtt-rotate") && nw == 1) cmd_mqtt_rotate();
         else if (is(0, "clear") && nw == 1)     cmd_clear();
         else if (is(0, "beacon") && is(1, "scan"))  { mute(true); ble_scan::force(true); cmd_beacon_scan(); ble_scan::force(false); }
         else if (is(0, "beacon") && is(1, "list"))  cmd_beacon_list();

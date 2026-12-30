@@ -170,7 +170,7 @@ Provisioning (USB only):
 | Command | What it does |
 |---|---|
 | `show` | Hotel ID, Cart ID, broker, firmware, Wi-Fi, MQTT, floor, update and power state |
-| `provision` / `clear` | Set or erase hotel ID, cart ID and MQTT login |
+| `provision` / `mqtt-rotate` / `clear` | Set all settings, rotate only MQTT credentials (keeps hotel, cart, broker, Wi-Fi, calibration), or erase provisioning |
 | `beacon scan` / `list` / `add` / `del` | Find and register BLE tags |
 | `floor watch` / `survey` / `history [clear]` / `threshold [dBm]` | Live floor signals, guided measurement, diary, close level |
 | `ota <version> <url>` | Start a signed update over USB (team only) |
@@ -298,7 +298,7 @@ No physical 24–72 h ESP32-S3 hardware run has been executed in this repository
 | 3 | Battery percentage missing (`battery: -1`) | Hardware | Replace the MAX17043 with a MAX17048 |
 | 4 | Run time per charge unknown | Measurement | Measure ACTIVE / IDLE current after item 2 |
 | 5 | Floor threshold and beacons only desk-tested | Field | HCBB22 beacons, `floor survey` and lift rides in the hotel |
-| 6 | No per-cart broker logins or ACL yet | Security | Per-cart users; only the team account may publish `ota` |
+| 6 | Per-cart identity scheme, ACL policy generator/tests, firmware validation & `mqtt-rotate` added; broker deployment pending | Security | Create per-cart logins on EMQX and apply generated ACLs (see [mqtt-security.md](./mqtt-security.md)) |
 | 7 | No Secure Boot or flash encryption | Security | Decide at the PCB stage (eFuse changes are permanent) |
 | 8 | 24–72 h physical hardware soak run pending (procedure, diagnostics, MQTT recovery fixes, and automated harness ready) | Test | Run `soak_test.py capture` on a provisioned ESP32-S3 for 24–72 h after item 2 and archive `summary.md` |
 | 9 | Backend side of the new contract not built | Backend | See the checklist in [mqtt-contract.md](./mqtt-contract.md) |

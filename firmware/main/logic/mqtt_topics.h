@@ -21,6 +21,8 @@ constexpr size_t CART_ID_MAX_LEN   = 31;
 constexpr size_t CART_ID_SIZE      = 32;
 constexpr size_t MQTT_TOPIC_SIZE   = 128;
 constexpr size_t MQTT_CLIENT_SIZE  = 64;
+constexpr size_t MQTT_USER_SIZE    = 64;
+constexpr size_t MQTT_PASS_MIN_LEN = 12;
 
 inline bool valid_hotel_id(const char* s)
 {
@@ -98,6 +100,46 @@ inline bool build_mqtt_client_id(char* out, size_t out_len,
         return false;
     }
     return true;
+}
+
+inline bool build_mqtt_username(char* out, size_t out_len,
+                                const char* hotel_id,
+                                const char* cart_id)
+{
+    if (!out || out_len == 0) return false;
+    out[0] = '\0';
+
+    if (!valid_hotel_id(hotel_id) || !valid_cart_id(cart_id)) return false;
+
+    int written = snprintf(out, out_len, "cart-h%s-%s", hotel_id, cart_id);
+    if (written < 0 || (size_t)written >= out_len) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
+inline bool is_valid_cart_username(const char* username,
+                                   const char* hotel_id,
+                                   const char* cart_id)
+{
+    if (!username || !username[0]) return false;
+    char expected[MQTT_USER_SIZE];
+    if (!build_mqtt_username(expected, sizeof expected, hotel_id, cart_id)) {
+        return false;
+    }
+    return strcmp(username, expected) == 0;
+}
+
+inline bool is_valid_cart_password(const char* password)
+{
+    if (!password) return false;
+    size_t n = strlen(password);
+    if (n < MQTT_PASS_MIN_LEN) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (!isspace((unsigned char)password[i])) return true;
+    }
+    return false;
 }
 
 } // namespace logic

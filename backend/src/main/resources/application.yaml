@@ -51,6 +51,8 @@ mqtt:
 
   topics:
     status: packcheck/v1/hotel/+/cart/+/status
+    online: packcheck/v1/hotel/+/cart/+/online
+    ota-state: packcheck/v1/hotel/+/cart/+/ota/state
     task: packcheck/v1/hotel/+/cart/+/task
     floor: packcheck/v1/hotel/+/cart/+/floor
     mode: packcheck/v1/hotel/+/cart/+/mode

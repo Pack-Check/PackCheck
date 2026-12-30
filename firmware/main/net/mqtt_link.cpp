@@ -288,6 +288,18 @@ void create_client()
         ESP_LOGE(TAG, "Invalid hotel_id/cart_id configuration; MQTT client not started");
         return;
     }
+    if (s_cfg.hotel_id[0]) {
+        if (!cart_config::valid_mqtt_username(s_cfg.hotel_id, s_cfg.cart_id, s_cfg.user)) {
+            ESP_LOGE(TAG, "Invalid MQTT username \"%s\": expected cart-h%s-%s; MQTT client not started",
+                     s_cfg.user, s_cfg.hotel_id, s_cfg.cart_id);
+            return;
+        }
+        if (!cart_config::valid_mqtt_password(s_cfg.pass)) {
+            ESP_LOGE(TAG, "MQTT password missing or too short (min %u chars); MQTT client not started",
+                     (unsigned)logic::MQTT_PASS_MIN_LEN);
+            return;
+        }
+    }
 
     esp_mqtt_client_config_t m = {};
     m.broker.address.hostname  = s_cfg.host;

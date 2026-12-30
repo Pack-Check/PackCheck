@@ -1,6 +1,6 @@
 # PackCheck MQTT contract (firmware v0.15)
 
-Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md).
+Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md). Per-cart identities, broker ACLs, rotation, and revocation: [mqtt-security.md](./mqtt-security.md).
 
 Broker: EMQX Cloud Serverless (TLS, port 8883). One login per cart for production.
 Cart ID example: `CRT012026`. Hotel ID example: `1`. All topics: `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`
@@ -61,9 +61,10 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - Task details (floor/room/type) are hidden on the cart screen until the bellboy presses ACCEPT.
 
 ## Broker checklist (EMQX)
-- [ ] Only the backend account may publish `packcheck/v1/hotel/+/cart/+/task` (deny everyone else)
+- [ ] Only the backend account (`packcheck-backend`) may publish `packcheck/v1/hotel/+/cart/+/task` (deny everyone else)
 - [ ] Refuse retained publishes on `packcheck/v1/hotel/+/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
-- [ ] ACL: only the team/backend account may publish `packcheck/v1/hotel/+/cart/+/ota`
+- [ ] ACL: only the team OTA account (`packcheck-ota`) may publish `packcheck/v1/hotel/+/cart/+/ota`
+- [ ] Generate and verify deny-by-default ACLs with `firmware/tools/mqtt_acl.py` and run the live broker acceptance checklist (see [mqtt-security.md](./mqtt-security.md))
 
 ## Backend checklist (Spring Boot)
 - [ ] Subscribe `packcheck/v1/hotel/+/cart/+/status`, `packcheck/v1/hotel/+/cart/+/online`, `packcheck/v1/hotel/+/cart/+/ota/state`

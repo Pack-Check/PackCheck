@@ -31,12 +31,17 @@ bool     init();                    // load from flash
 bool     provisioned();             // cart id + host present
 Config   get();                     // copy
 bool     save(const Config& c);     // validate + write + bump generation
+// Rotate only MQTT credentials in NVS without overwriting hotel_id, cart_id,
+// broker host/port, Wi-Fi, calibration, or beacon config.
+bool     rotate_credentials(const char* user, const char* pass);
 bool     clear();
-uint32_t generation();              // changes on every save/clear
+uint32_t generation();              // changes on every save/rotate/clear
 
 // Validation helpers (also used by the console while typing)
 bool valid_hotel_id(const char* s);
 bool valid_cart_id(const char* s);
 bool valid_host(const char* s);
+bool valid_mqtt_username(const char* hotel_id, const char* cart_id, const char* user);
+bool valid_mqtt_password(const char* pass);
 
 } // namespace cart_config
