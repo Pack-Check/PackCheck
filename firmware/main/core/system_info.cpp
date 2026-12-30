@@ -56,9 +56,10 @@ bool last_reset_was_fault()
 // ---------------------------------------------------------
 // SECTION: Memory
 // ---------------------------------------------------------
-size_t free_internal_ram()     { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
-size_t min_free_internal_ram() { return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL); }
-size_t free_psram()            { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
+size_t free_internal_ram()         { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+size_t min_free_internal_ram()     { return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL); }
+size_t largest_free_internal_ram() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL); }
+size_t free_psram()                { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
 
 // ---------------------------------------------------------
 // SECTION: Boot banner

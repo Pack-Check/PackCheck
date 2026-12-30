@@ -8,6 +8,7 @@
 #include "core/heartbeat.h"
 #include "core/system_info.h"
 #include "core/power.h"
+#include "net/mqtt_link.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -34,12 +35,20 @@ void heartbeat_task(void*)
 
     for (;;) {
         uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
-        ESP_LOGI(TAG, "#%lu up %lus | RAM %u KB (min %u KB) | PSRAM %u KB",
+        mqtt_link::Stats ms = mqtt_link::stats();
+        ESP_LOGI(TAG, "#%lu up %lus | RAM %u KB (min %u KB, max %u KB) | PSRAM %u KB | MQTT %s c=%lu d=%lu q=%lu ef=%lu dr=%lu",
                  (unsigned long)++beat,
                  (unsigned long)uptime_s,
                  (unsigned)(system_info::free_internal_ram() / 1024),
                  (unsigned)(system_info::min_free_internal_ram() / 1024),
-                 (unsigned)(system_info::free_psram() / 1024));
+                 (unsigned)(system_info::largest_free_internal_ram() / 1024),
+                 (unsigned)(system_info::free_psram() / 1024),
+                 mqtt_link::name(mqtt_link::state()),
+                 (unsigned long)ms.connects,
+                 (unsigned long)ms.disconnects,
+                 (unsigned long)ms.queued,
+                 (unsigned long)ms.enqueue_failures,
+                 (unsigned long)ms.dropped_oldest);
 
         // Fixed-rate sleep: CPU is free (and can idle) between beats.
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(power::sleep_allowed() ? IDLE_PERIOD_MS : PERIOD_MS));
