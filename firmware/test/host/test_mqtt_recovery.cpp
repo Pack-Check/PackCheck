@@ -105,6 +105,34 @@ TEST(mqtt_recovery_retries_hello_after_enqueue_failure)
     CHECK(r.can_publish_live(true, 0));
 }
 
+TEST(mqtt_recovery_keeps_hello_pending_until_status_is_available)
+{
+    logic::MqttRecoveryState r;
+    logic::OfflineQueue<FakeStatus, 16> q;
+    bool have_latest = false;
+    r.on_connected(5000);
+
+    CHECK(q.empty());
+    CHECK(r.hello_due(true, q.size(), 6500, HELLO_WAIT_MS, RETRY_MS));
+
+    // No latest application status exists yet, so preserve the pending hello.
+    if (r.hello_due(true, q.size(), 6500, HELLO_WAIT_MS, RETRY_MS)) {
+        if (have_latest) r.on_hello_sent();
+        else r.on_enqueue_failed(6500);
+    }
+    CHECK(r.hello_pending);
+    CHECK(!r.hello_due(true, q.size(), 7499, HELLO_WAIT_MS, RETRY_MS));
+
+    // Once a status exists, the pending hello can be delivered after retry backoff.
+    const FakeStatus latest = make_status("IDLE", "");
+    have_latest = latest.task_status[0] != '\0';
+    CHECK(r.hello_due(true, q.size(), 7500, HELLO_WAIT_MS, RETRY_MS));
+    if (have_latest) r.on_hello_sent();
+
+    CHECK(!r.hello_pending);
+    CHECK(r.can_publish_live(true, q.size()));
+}
+
 TEST(mqtt_recovery_disconnect_during_hello_wait_resets_state_and_keeps_queue)
 {
     logic::MqttRecoveryState r;

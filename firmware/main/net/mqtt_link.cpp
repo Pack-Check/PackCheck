@@ -480,7 +480,7 @@ void update()
         queue_flush();                                 // what happened while offline, in order
     }
     if (s_recovery.hello_due(s_connected, s_queue.size(), clock_ms::now(), HELLO_WAIT_MS, RETRY_MS)) {
-        if (!s_have_latest || publish(s_latest, true)) {
+        if (s_have_latest && publish(s_latest, true)) {
             s_recovery.on_hello_sent();                // current status + fw/rssi/up delivered
         } else {
             s_recovery.on_enqueue_failed(clock_ms::now());
