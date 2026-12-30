@@ -93,6 +93,42 @@ class MqttAclPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mqtt_acl.CartIdentity("1", "CRT+01")
 
+    def test_production_config_rejects_shared_dev_credentials_and_secrets(self) -> None:
+        valid_prod = {
+            "broker": "cluster.emqxsl.com",
+            "backendUsername": "packcheck-backend",
+            "otaUsername": "packcheck-ota",
+            "allowSharedCredentials": False,
+            "legacyTopicsEnabled": False,
+        }
+        self.assertEqual(mqtt_acl.validate_production_config(valid_prod), [])
+
+        for shared_user in ("shared", "shared-dev", "dev", "test", "packcheck-dev", "cart-h1-CRT-01"):
+            bad = dict(valid_prod, backendUsername=shared_user)
+            self.assertTrue(mqtt_acl.validate_production_config(bad), shared_user)
+
+        self.assertTrue(
+            mqtt_acl.validate_production_config(dict(valid_prod, allowSharedCredentials=True))
+        )
+        self.assertTrue(
+            mqtt_acl.validate_production_config(dict(valid_prod, legacyTopicsEnabled=True))
+        )
+        self.assertTrue(
+            mqtt_acl.validate_production_config(dict(valid_prod, mqttPassword="never-commit-this"))
+        )
+
+    def test_all_cross_cart_channels_are_denied_for_publish_and_subscribe(self) -> None:
+        for other in (self.cart_b, self.cart_c):
+            for channel in ("task", "mode", "status", "online", "ota/state", "ota"):
+                for action in ("publish", "subscribe"):
+                    allowed, _ = mqtt_acl.evaluate_acl(
+                        self.cart_a.username,
+                        action,
+                        other.topic(channel),
+                        allowed_carts=self.active,
+                    )
+                    self.assertFalse(allowed, f"expected deny: {action} {other.topic(channel)}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

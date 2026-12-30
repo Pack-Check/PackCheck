@@ -34,6 +34,29 @@ BACKEND_PUB_CHANNELS = ("task", "mode", "floor")
 OTA_PUB_CHANNELS = ("ota",)
 OTA_SUB_CHANNELS = ("ota/state", "online")
 
+SHARED_DEV_USERNAMES = frozenset({
+    "shared",
+    "shared-dev",
+    "dev",
+    "local",
+    "test",
+    "demo",
+    "default",
+    "guest",
+    "admin",
+    "packcheck",
+    "packcheck-dev",
+})
+FORBIDDEN_SECRET_KEYS = frozenset({
+    "password",
+    "pass",
+    "passwd",
+    "mqttpassword",
+    "secret",
+    "token",
+    "apikey",
+})
+
 
 @dataclasses.dataclass(frozen=True)
 class CartIdentity:
@@ -327,6 +350,43 @@ def render_mosquitto_acl(carts: Sequence[CartIdentity]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def validate_production_config(cfg: dict[str, Any]) -> List[str]:
+    """Return violations for a non-secret deployment config descriptor."""
+    errors: List[str] = []
+    if cfg.get("allowSharedCredentials") is True:
+        errors.append("allowSharedCredentials must be false in production")
+    if cfg.get("legacyTopicsEnabled") is True:
+        errors.append("legacyTopicsEnabled must be false in production")
+    broker = str(cfg.get("broker", "")).strip()
+    if not broker:
+        errors.append("broker must be configured")
+    backend_user = str(cfg.get("backendUsername", "")).strip()
+    norm_backend = backend_user.lower()
+    if not backend_user:
+        errors.append("backendUsername must be set to a dedicated backend identity")
+    elif norm_backend.startswith("cart-"):
+        errors.append(f"backendUsername {backend_user!r} must not use a per-cart identity (cart-*)")
+    elif norm_backend in SHARED_DEV_USERNAMES:
+        errors.append(f"shared/dev backendUsername {backend_user!r} is forbidden in production")
+    ota_user = str(cfg.get("otaUsername", OTA_USER)).strip()
+    norm_ota = ota_user.lower()
+    if norm_ota.startswith("cart-") or norm_ota in SHARED_DEV_USERNAMES:
+        errors.append(f"otaUsername {ota_user!r} must be a dedicated team identity")
+
+    def _scan_secrets(obj: Any, path: str) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if str(k).lower().replace("_", "").replace("-", "") in FORBIDDEN_SECRET_KEYS:
+                    errors.append(f"live secret key {k!r} found at {path}")
+                _scan_secrets(v, f"{path}.{k}")
+        elif isinstance(obj, list):
+            for i, item in enumerate(obj):
+                _scan_secrets(item, f"{path}[{i}]")
+
+    _scan_secrets(cfg, "config")
+    return errors
+
+
 def run_policy_matrix(
     cart_a: CartIdentity,
     cart_b_same_hotel: CartIdentity,
@@ -350,15 +410,31 @@ def run_policy_matrix(
         ("cart A denied pub own ota", cart_a.username, "publish", cart_a.topic("ota"), False, False),
         ("cart A denied pub own floor", cart_a.username, "publish", cart_a.topic("floor"), False, False),
         ("cart A denied sub own status", cart_a.username, "subscribe", cart_a.topic("status"), False, False),
-        # Cross-cart same hotel denials
+        # Cross-cart same hotel denials (every channel, both publish & subscribe)
         ("cart A denied pub cart B status", cart_a.username, "publish", cart_b_same_hotel.topic("status"), False, False),
+        ("cart A denied sub cart B status", cart_a.username, "subscribe", cart_b_same_hotel.topic("status"), False, False),
         ("cart A denied pub cart B online", cart_a.username, "publish", cart_b_same_hotel.topic("online"), False, False),
+        ("cart A denied sub cart B online", cart_a.username, "subscribe", cart_b_same_hotel.topic("online"), False, False),
+        ("cart A denied pub cart B ota/state", cart_a.username, "publish", cart_b_same_hotel.topic("ota/state"), False, False),
+        ("cart A denied sub cart B ota/state", cart_a.username, "subscribe", cart_b_same_hotel.topic("ota/state"), False, False),
+        ("cart A denied pub cart B task", cart_a.username, "publish", cart_b_same_hotel.topic("task"), False, False),
         ("cart A denied sub cart B task", cart_a.username, "subscribe", cart_b_same_hotel.topic("task"), False, False),
+        ("cart A denied pub cart B mode", cart_a.username, "publish", cart_b_same_hotel.topic("mode"), False, False),
         ("cart A denied sub cart B mode", cart_a.username, "subscribe", cart_b_same_hotel.topic("mode"), False, False),
+        ("cart A denied pub cart B ota", cart_a.username, "publish", cart_b_same_hotel.topic("ota"), False, False),
         ("cart A denied sub cart B ota", cart_a.username, "subscribe", cart_b_same_hotel.topic("ota"), False, False),
         # Cross-hotel same cartId denials
         ("cart A denied pub hotel 2 same cartId status", cart_a.username, "publish", cart_c_other_hotel.topic("status"), False, False),
+        ("cart A denied sub hotel 2 same cartId status", cart_a.username, "subscribe", cart_c_other_hotel.topic("status"), False, False),
+        ("cart A denied pub hotel 2 same cartId online", cart_a.username, "publish", cart_c_other_hotel.topic("online"), False, False),
+        ("cart A denied sub hotel 2 same cartId online", cart_a.username, "subscribe", cart_c_other_hotel.topic("online"), False, False),
+        ("cart A denied pub hotel 2 same cartId ota/state", cart_a.username, "publish", cart_c_other_hotel.topic("ota/state"), False, False),
+        ("cart A denied sub hotel 2 same cartId ota/state", cart_a.username, "subscribe", cart_c_other_hotel.topic("ota/state"), False, False),
+        ("cart A denied pub hotel 2 same cartId task", cart_a.username, "publish", cart_c_other_hotel.topic("task"), False, False),
         ("cart A denied sub hotel 2 same cartId task", cart_a.username, "subscribe", cart_c_other_hotel.topic("task"), False, False),
+        ("cart A denied pub hotel 2 same cartId mode", cart_a.username, "publish", cart_c_other_hotel.topic("mode"), False, False),
+        ("cart A denied sub hotel 2 same cartId mode", cart_a.username, "subscribe", cart_c_other_hotel.topic("mode"), False, False),
+        ("cart A denied pub hotel 2 same cartId ota", cart_a.username, "publish", cart_c_other_hotel.topic("ota"), False, False),
         ("cart A denied sub hotel 2 same cartId ota", cart_a.username, "subscribe", cart_c_other_hotel.topic("ota"), False, False),
         # Wildcard & legacy escape denials
         ("cart A denied wildcard sub #", cart_a.username, "subscribe", "packcheck/v1/hotel/+/cart/+/task", False, False),

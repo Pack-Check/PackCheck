@@ -81,4 +81,4 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - [ ] Nearest-cart selection: online && IDLE && fault NONE && EMPTY && battery OK && not updating, nearest `floor`
 - [ ] Frontend: `motion` is a snapshot from the last message, not live
 - [ ] OTA only from a team/admin account; never expose the `ota` topic to hotel staff accounts
-- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only status/online/ota-state, subscribe only task/mode/ota); remove any shared test login
+- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); set `MQTT_ALLOW_SHARED_CREDENTIALS=false` and `MQTT_LEGACY_TOPICS_ENABLED=false`; remove any shared test login (shared credentials are allowed for local development brokers only)

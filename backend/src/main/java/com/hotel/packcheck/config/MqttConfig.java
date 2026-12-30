@@ -10,6 +10,7 @@ public class MqttConfig {
     private String username;
     private String password;
     private String clientId;
+    private boolean allowSharedCredentials = false;
     private boolean legacyTopicsEnabled = false;
     private long taskAckTimeoutMs = 3000L;
 
@@ -53,6 +54,14 @@ public class MqttConfig {
 
     public void setClientId(String clientId) {
         this.clientId = clientId;
+    }
+
+    public boolean isAllowSharedCredentials() {
+        return allowSharedCredentials;
+    }
+
+    public void setAllowSharedCredentials(boolean allowSharedCredentials) {
+        this.allowSharedCredentials = allowSharedCredentials;
     }
 
     public boolean isLegacyTopicsEnabled() {
