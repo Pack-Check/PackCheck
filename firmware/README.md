@@ -10,6 +10,11 @@ Build, flash and watch the log (in the ESP-IDF Terminal):
 Close the monitor with Ctrl+]. After editing sdkconfig.defaults or
 partitions.csv run `idf.py fullclean` first.
 
+The checked-in configuration is for prototype development, not hotel deployment:
+it does not enable hardware Secure Boot, flash encryption, or NVS encryption.
+Production devices must meet the security gate in
+[documentation/firmware.md](../documentation/firmware.md).
+
 Layout:
 
     main/board     pin map (board_pins.h is the only file with GPIO numbers)

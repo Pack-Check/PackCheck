@@ -289,6 +289,34 @@ During the soak-readiness code audit of `firmware/main/net/mqtt_link.cpp`, three
 
 No physical 24–72 h ESP32-S3 hardware run has been executed in this repository yet; archive real hardware artifacts (`summary.md`, `summary.json`, `metadata.json`, redacted `soak.log`) once the prototype power supply is ready.
 
+## Production hardware security requirements
+
+The current `firmware/sdkconfig.defaults` is a prototype profile: it checks the firmware's OTA signature in software but does **not** enable hardware Secure Boot, flash encryption, or NVS encryption. MQTT credentials are stored in the ESP32-S3 NVS namespace `"cart"`, so a prototype image/board is not approved for hotel deployment.
+
+The production ESP32-S3 build and partition table must enable all of the following (for the project's pinned ESP-IDF v6.1.1; verify the generated `sdkconfig` and partition table on the exact toolchain). Replace the prototype's `*_NO_SECURE_BOOT` software-only selections with the hardware Secure Boot selections:
+
+```ini
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_V2_RSA_ENABLED=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_SIGNED_APPS=y
+CONFIG_SECURE_SIGNED_ON_BOOT=y
+CONFIG_SECURE_SIGNED_ON_UPDATE=y
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+```
+
+The production partition table must include an encrypted `nvs` partition and an encrypted `nvs_keys` (`data,nvs_keys`) partition of at least 4 KiB, sized and placed according to the ESP-IDF v6.1.1 NVS-encryption requirements. With NVS encryption enabled, `nvs_flash_init()` can generate keys on-device and store them in an empty `nvs_keys` partition; if using an explicit secure-init flow, provision keys with ESP-IDF's supported APIs. Boot must fail closed if key material or encrypted-NVS initialization fails; it must never fall back to plaintext NVS. Verify that cart settings, including MQTT username/password, are unreadable from a raw flash image.
+
+**Provisioning is a one-time security operation.** On each production device, install the Secure Boot V2 verification-key digest and enable Secure Boot and flash-encryption eFuses using Espressif's production/release-mode provisioning flow. These eFuse changes are irreversible. Generate/provision NVS encryption keys through the supported ESP-IDF flow and protect the `nvs_keys` partition with flash encryption. Enter the independently provisioned per-cart MQTT credentials only after encrypted NVS is active. Perform the process on a sacrificial board first and keep production signing/encryption material in controlled offline or manufacturing systems, never in the repository or ordinary firmware artifacts.
+
+After eFuses are enabled, only correctly signed production bootloader/application images and the approved encrypted-flash/update process may be used. Do not use prototype flashing, erase, recovery, or OTA procedures on production units unless they preserve the security configuration and encrypted NVS keys. Retain the existing signed-OTA application check as a separate defense; it does not replace Secure Boot.
+
+References: [ESP-IDF v6.1.1 flash encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/flash-encryption.html), [Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/secure-boot-v2.html), and [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/storage/nvs_encryption.html).
+
 ## Known limitations and next steps
 
 | # | Item | Type | Next step |
@@ -299,7 +327,7 @@ No physical 24–72 h ESP32-S3 hardware run has been executed in this repository
 | 4 | Run time per charge unknown | Measurement | Measure ACTIVE / IDLE current after item 2 |
 | 5 | Floor threshold and beacons only desk-tested | Field | HCBB22 beacons, `floor survey` and lift rides in the hotel |
 | 6 | Per-cart identity scheme (`cart-h<hotelId>-<cartId>`), ACL generator/tests, dedicated-credential enforcement & `mqtt-rotate` added; broker deployment pending | Security | Provision a unique broker identity and password for every cart, and apply generated ACLs (see [mqtt-security.md](./mqtt-security.md)) |
-| 7 | No Secure Boot or flash encryption | Security | Decide at the PCB stage (eFuse changes are permanent) |
+| 7 | Secure Boot, flash encryption, and NVS encryption are not enabled in the prototype profile | Security | Production blocker: build and provision the ESP32-S3 with Secure Boot V2, release-mode flash encryption, encrypted NVS/`nvs_keys`, then verify raw-flash credential protection before hotel deployment |
 | 8 | 24–72 h physical hardware soak run pending (procedure, diagnostics, MQTT recovery fixes, and automated harness ready) | Test | Run `soak_test.py capture` on a provisioned ESP32-S3 for 24–72 h after item 2 and archive `summary.md` |
 | 9 | Backend side of the new contract not built | Backend | See the checklist in [mqtt-contract.md](./mqtt-contract.md) |
 | 10 | Production PCB | Hardware | Native USB only, 3.3 V regulator for 600 mA+ peaks, bulk capacitance |

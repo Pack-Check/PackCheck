@@ -75,6 +75,39 @@ python firmware/tools/mqtt_acl.py generate --inventory carts.json --output-dir o
 - **Cart identities:** Each cart must be provisioned with its exact `cart-h<hotelId>-<cartId>` username and an independently generated password. Firmware refuses missing/short credentials and mismatched/shared usernames; it never substitutes a shared credential.
 - **Team OTA:** Stored in the release operator's secret manager only; never stored on carts or hotel staff workstations.
 
+## Device At-Rest Protection and Integrity (Production Gate)
+
+NVS currently stores each cart's MQTT username and password. The checked-in `firmware/sdkconfig.defaults` is a prototype profile and does not enable hardware flash encryption, NVS encryption, or Secure Boot. **Do not deploy that profile or an unprotected prototype board to a hotel.** The production security gate is met only after each production ESP32-S3 is built and provisioned with Secure Boot V2, release-mode flash encryption, and encrypted NVS.
+
+For ESP-IDF v6.1.1, the production configuration must enable:
+
+```ini
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_V2_RSA_ENABLED=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_SIGNED_APPS=y
+CONFIG_SECURE_SIGNED_ON_BOOT=y
+CONFIG_SECURE_SIGNED_ON_UPDATE=y
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+```
+
+Replace the prototype `*_NO_SECURE_BOOT` selections with the hardware Secure Boot options above. The production partition table must mark the NVS data partition encrypted and include a protected `nvs_keys` (`data,nvs_keys`) partition of at least 4 KiB. With NVS encryption enabled, ESP-IDF's `nvs_flash_init()` can generate keys on-device and store them in an empty key partition; explicit secure initialization must provision keys through the supported ESP-IDF API. Startup must stop on missing/invalid encryption keys and never silently open or recreate plaintext NVS. Verify on the exact v6.1.1 production build that a raw flash read cannot recover provisioned MQTT credentials.
+
+Factory/manufacturing implications:
+
+- Configure and verify the production partition table, signing keys, and generated `sdkconfig` before provisioning devices.
+- Provision the Secure Boot V2 public-key digest and enable Secure Boot and flash-encryption eFuses only through Espressif's release-mode production flow. These eFuse operations are irreversible; validate the full flow on a sacrificial ESP32-S3 first.
+- Generate/provision NVS encryption keys with the supported ESP-IDF mechanism and protect their partition with flash encryption. Provision per-cart MQTT credentials only after encrypted NVS is active.
+- Keep Secure Boot signing and encryption secrets in controlled manufacturing/offline storage. Do not place private keys in source control, normal firmware bundles, or field logs.
+- After eFuse activation, use only signed production images and approved encrypted-flash/OTA recovery procedures. Prototype reflashing or erasing can permanently brick a device or destroy access to its encrypted NVS; never erase/replace the NVS key partition as a troubleshooting shortcut.
+- Keep the existing signed-OTA image check as defense in depth; software OTA signature validation without hardware Secure Boot does not protect the boot chain or credentials stored at rest.
+
+This is a release prerequisite, not a feature claimed by the current prototype. See the [ESP-IDF v6.1.1 flash-encryption guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/flash-encryption.html), [Secure Boot V2 guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/secure-boot-v2.html), and [NVS-encryption guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/storage/nvs_encryption.html).
+
 ## Credential Rotation (Without Overwriting Unrelated Config)
 
 1. Generate a new unique random password (≥ 12 characters) for `cart-h<hotelId>-<cartId>`.
@@ -121,6 +154,9 @@ Archive the pass output (with **no passwords or tokens**) in the release/deploym
 - [ ] Every active cart provisioned with unique `cart-h<hotelId>-<cartId>` credential and `h<hotelId>-<cartId>` client ID.
 - [ ] No shared-credential fallback or `MQTT_ALLOW_SHARED_CREDENTIALS` setting exists; backend and each cart use dedicated, independently provisioned credentials in all environments.
 - [ ] `MQTT_LEGACY_TOPICS_ENABLED=false` in backend production environment.
+- [ ] Production ESP-IDF build enables Secure Boot V2, release-mode flash encryption, and NVS encryption; NVS and `nvs_keys` partition layout and boot-time secure NVS initialization are verified.
+- [ ] Each production ESP32-S3 has been provisioned through the approved irreversible eFuse flow, and raw-flash testing confirms MQTT credentials cannot be recovered.
+- [ ] Secure Boot and OTA signing keys are held in controlled manufacturing/offline storage; production signed-image and recovery/update procedures have been validated on a sacrificial board.
 - [ ] Backend uses `packcheck-backend` (not a `cart-*` account) and subscribes to `+/status`, `+/online`, and `+/ota/state`.
 - [ ] `packcheck-ota` is the sole account permitted to publish `.../ota`.
 - [ ] Broker rule denies retained publishes on `.../task` for all accounts (EMQX 5.1+).
