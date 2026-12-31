@@ -13,7 +13,7 @@ All production identities are case-sensitive and scoped so carts cannot collide 
 | Role | MQTT Username | MQTT Client ID | Notes |
 |---|---|---|---|
 | Cart | `cart-h<hotelId>-<cartId>` | `h<hotelId>-<cartId>` | Unique per `(hotelId, cartId)`. Enforced by firmware (`logic/mqtt_topics.h`, `cart_config`, `mqtt_link`). Max length 57 chars. |
-| Backend | `packcheck-backend` | `packcheck-backend` (or unique per instance) | Configured via `MQTT_USERNAME` / `MQTT_PASSWORD` / `MQTT_CLIENT_ID`. Backend rejects blank or `cart-*` usernames at startup. |
+| Backend | `packcheck-backend` | `packcheck-backend` (or unique per instance) | Independently provisioned backend identity configured via `MQTT_USERNAME` / `MQTT_PASSWORD` / `MQTT_CLIENT_ID`. Backend rejects missing credentials, blank identities, shared/dev usernames, and `cart-*` usernames at startup. |
 | Team OTA publisher | `packcheck-ota` | `packcheck-ota-<operator>` | Dedicated least-privilege identity for publishing signed OTA commands. Never shared with carts or hotel staff accounts. |
 
 Legacy un-namespaced topics (`packcheck/v1/cart/<cartId>/...`) and shared/generic logins are **denied** in production ACLs.
@@ -71,8 +71,8 @@ python firmware/tools/mqtt_acl.py generate --inventory carts.json --output-dir o
 ## Credential Storage
 
 - **Cart firmware:** Stored per device in ESP32-S3 NVS namespace `"cart"` (survives OTA updates). Never hard-coded in firmware source or logged to serial.
-- **Backend:** Loaded exclusively from environment variables (`MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_ID`, `MQTT_BROKER`, `MQTT_PORT`). Keep `MQTT_LEGACY_TOPICS_ENABLED=false` and `MQTT_ALLOW_SHARED_CREDENTIALS=false` in production.
-- **Local development only:** Shared development credentials may be used **only** against a local broker (`localhost`/`127.0.0.1`) with `MQTT_ALLOW_SHARED_CREDENTIALS=true`. The backend refuses shared/dev usernames (`shared`, `shared-dev`, `dev`, `local`, `test`, `demo`, `default`, `guest`, `admin`, `packcheck`, `packcheck-dev`) when `MQTT_ALLOW_SHARED_CREDENTIALS=false`, and refuses `MQTT_ALLOW_SHARED_CREDENTIALS=true` against managed cloud brokers (`*.emqxsl.com`, `*.emqx.io`, `*.hivemq.cloud`).
+- **Backend:** Loaded exclusively from environment variables (`MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_ID`, `MQTT_BROKER`, `MQTT_PORT`). Missing/blank credentials or shared/dev usernames are rejected at startup on every broker and in every environment. Use a dedicated test identity for local development and tests; there is no shared-credential fallback or enable flag. Keep `MQTT_LEGACY_TOPICS_ENABLED=false` in production.
+- **Cart identities:** Each cart must be provisioned with its exact `cart-h<hotelId>-<cartId>` username and an independently generated password. Firmware refuses missing/short credentials and mismatched/shared usernames; it never substitutes a shared credential.
 - **Team OTA:** Stored in the release operator's secret manager only; never stored on carts or hotel staff workstations.
 
 ## Credential Rotation (Without Overwriting Unrelated Config)
@@ -109,7 +109,7 @@ Before production cutover, execute the secret-free live broker checklist against
 ```bash
 python firmware/tools/mqtt_acl.py checklist > /tmp/verify-mqtt-acl.sh
 chmod +x /tmp/verify-mqtt-acl.sh
-# Export MQTT_BROKER, CART_A_USER/PASS/CLIENT, CART_B_*, CART_C_*, BACKEND_USER/PASS, OTA_USER/PASS
+# Export MQTT_BROKER, CART_A_USER/PASS/CLIENT, CART_B_*, REVOKED_*, BACKEND_USER/PASS, OTA_USER/PASS
 /tmp/verify-mqtt-acl.sh
 ```
 
@@ -119,7 +119,8 @@ Archive the pass output (with **no passwords or tokens**) in the release/deploym
 
 - [ ] Shared test login removed from broker Authentication.
 - [ ] Every active cart provisioned with unique `cart-h<hotelId>-<cartId>` credential and `h<hotelId>-<cartId>` client ID.
-- [ ] `MQTT_LEGACY_TOPICS_ENABLED=false` and `MQTT_ALLOW_SHARED_CREDENTIALS=false` in backend production environment.
+- [ ] No shared-credential fallback or `MQTT_ALLOW_SHARED_CREDENTIALS` setting exists; backend and each cart use dedicated, independently provisioned credentials in all environments.
+- [ ] `MQTT_LEGACY_TOPICS_ENABLED=false` in backend production environment.
 - [ ] Backend uses `packcheck-backend` (not a `cart-*` account) and subscribes to `+/status`, `+/online`, and `+/ota/state`.
 - [ ] `packcheck-ota` is the sole account permitted to publish `.../ota`.
 - [ ] Broker rule denies retained publishes on `.../task` for all accounts (EMQX 5.1+).

@@ -67,7 +67,7 @@ bool init()
                               "run 'provision' or 'mqtt-rotate'", c.hotel_id, c.cart_id);
             }
         } else {
-            ESP_LOGW(TAG, "Cart \"%s\", broker %s:%u (legacy topics: no Hotel ID set, run 'provision')",
+            ESP_LOGW(TAG, "Cart \"%s\", broker %s:%u (no Hotel ID; MQTT disabled until 'provision')",
                      c.cart_id, c.host, c.port);
         }
     } else {
@@ -122,14 +122,15 @@ bool valid_mqtt_password(const char* pass)
 
 bool save(const Config& c)
 {
-    if ((c.hotel_id[0] && !valid_hotel_id(c.hotel_id))
+    if (!valid_hotel_id(c.hotel_id)
             || !valid_cart_id(c.cart_id)
             || !valid_host(c.host)
             || c.port == 0) {
+        ESP_LOGE(TAG, "Refused to save: a valid hotel ID, cart ID, broker host, and port are required");
         return false;
     }
-    if (c.hotel_id[0] && (!valid_mqtt_username(c.hotel_id, c.cart_id, c.user)
-                          || !valid_mqtt_password(c.pass))) {
+    if (!valid_mqtt_username(c.hotel_id, c.cart_id, c.user)
+            || !valid_mqtt_password(c.pass)) {
         ESP_LOGE(TAG, "Refused to save: expected per-cart MQTT username cart-h%s-%s and password >= %u chars",
                  c.hotel_id, c.cart_id, (unsigned)logic::MQTT_PASS_MIN_LEN);
         return false;
@@ -137,12 +138,7 @@ bool save(const Config& c)
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
     esp_err_t e = ESP_OK;
-    if (c.hotel_id[0]) {
-        e = nvs_set_str(h, "hotel_id", c.hotel_id);
-    } else {
-        esp_err_t erase_err = nvs_erase_key(h, "hotel_id");
-        if (erase_err != ESP_OK && erase_err != ESP_ERR_NVS_NOT_FOUND) e = erase_err;
-    }
+    e = nvs_set_str(h, "hotel_id", c.hotel_id);
     if (e == ESP_OK) e = nvs_set_str(h, "id", c.cart_id);
     if (e == ESP_OK) e = nvs_set_str(h, "host", c.host);
     if (e == ESP_OK) e = nvs_set_u16(h, "port", c.port);
@@ -164,8 +160,8 @@ bool save(const Config& c)
 bool rotate_credentials(const char* user, const char* pass)
 {
     Config cur = get();
-    if (!cur.cart_id[0]) {
-        ESP_LOGE(TAG, "Cannot rotate MQTT credentials: cart is not provisioned");
+    if (!cur.cart_id[0] || !valid_hotel_id(cur.hotel_id)) {
+        ESP_LOGE(TAG, "Cannot rotate MQTT credentials: provision the hotel and cart identity first");
         return false;
     }
     const char* next_user = (user && user[0]) ? user : cur.user;
@@ -174,7 +170,7 @@ bool rotate_credentials(const char* user, const char* pass)
         ESP_LOGE(TAG, "MQTT credential exceeds storage limit");
         return false;
     }
-    if (cur.hotel_id[0] && !valid_mqtt_username(cur.hotel_id, cur.cart_id, next_user)) {
+    if (!valid_mqtt_username(cur.hotel_id, cur.cart_id, next_user)) {
         ESP_LOGE(TAG, "Refused credential rotation: expected username cart-h%s-%s",
                  cur.hotel_id, cur.cart_id);
         return false;
@@ -203,7 +199,7 @@ bool rotate_credentials(const char* user, const char* pass)
     xSemaphoreGive(s_lock);
     s_gen++;
     ESP_LOGI(TAG, "MQTT credentials rotated for cart \"%s\" (hotel %s)",
-             cur.cart_id, cur.hotel_id[0] ? cur.hotel_id : "-");
+             cur.cart_id, cur.hotel_id);
     return true;
 }
 

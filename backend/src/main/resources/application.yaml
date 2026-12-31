@@ -46,7 +46,6 @@ mqtt:
   username: ${MQTT_USERNAME}
   password: ${MQTT_PASSWORD}
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
-  allow-shared-credentials: ${MQTT_ALLOW_SHARED_CREDENTIALS:false}
   legacy-topics-enabled: ${MQTT_LEGACY_TOPICS_ENABLED:false}
   task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
 

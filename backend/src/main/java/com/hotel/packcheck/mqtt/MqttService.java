@@ -164,11 +164,7 @@ public class MqttService implements MqttCallback {
     public void connect() {
 
         try {
-            validateBackendIdentity(
-                    mqttConfig.getUsername(),
-                    mqttConfig.isAllowSharedCredentials(),
-                    mqttConfig.getBroker()
-            );
+            validateBackendCredentials(mqttConfig.getUsername(), mqttConfig.getPassword());
 
             String serverUri =
                     "ssl://" +
@@ -190,10 +186,7 @@ public class MqttService implements MqttCallback {
                     mqttConfig.getUsername()
             );
 
-            options.setPassword(
-                    mqttConfig.getPassword()
-                            .getBytes(StandardCharsets.UTF_8)
-            );
+            options.setPassword(mqttConfig.getPassword().getBytes(StandardCharsets.UTF_8));
 
             options.setAutomaticReconnect(true);
             options.setCleanStart(true);
@@ -995,13 +988,6 @@ public class MqttService implements MqttCallback {
     );
 
     static void validateBackendIdentity(String username) {
-        validateBackendIdentity(username, false, null);
-    }
-
-    static void validateBackendIdentity(
-            String username,
-            boolean allowSharedCredentials,
-            String broker) {
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException(
                     "MQTT_USERNAME must be set to a dedicated backend identity."
@@ -1013,31 +999,21 @@ public class MqttService implements MqttCallback {
                     "Backend MQTT username must not use a per-cart identity (cart-*)."
             );
         }
-        if (allowSharedCredentials) {
-            if (isManagedCloudBroker(broker)) {
-                throw new IllegalArgumentException(
-                        "Shared MQTT credentials are permitted only for local development, "
-                                + "not managed cloud broker: " + broker
-                );
-            }
-            return;
-        }
         if (SHARED_DEV_USERNAMES.contains(normalized)) {
             throw new IllegalArgumentException(
                     "Shared/development MQTT username '" + username
-                            + "' cannot be used in production configuration."
+                            + "' is not a dedicated backend identity."
             );
         }
     }
 
-    private static boolean isManagedCloudBroker(String broker) {
-        if (broker == null || broker.isBlank()) {
-            return false;
+    static void validateBackendCredentials(String username, String password) {
+        validateBackendIdentity(username);
+        if (password == null || password.isBlank()) {
+            throw new IllegalArgumentException(
+                    "MQTT_PASSWORD must be set to a dedicated backend credential."
+            );
         }
-        String host = broker.trim().toLowerCase(Locale.ROOT);
-        return host.endsWith(".emqxsl.com")
-                || host.endsWith(".emqx.io")
-                || host.endsWith(".hivemq.cloud");
     }
 
     static String buildHotelCartTopic(

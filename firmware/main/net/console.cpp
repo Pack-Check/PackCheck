@@ -134,7 +134,7 @@ void cmd_show()
     cart_config::Config c = cart_config::get();
     printf("\n--- PackCheck ---\n");
     printf("  Firmware : %s\n", esp_app_get_description()->version);
-    printf("  Hotel ID : %s\n", c.hotel_id[0] ? c.hotel_id : "(not set - legacy topics)");
+    printf("  Hotel ID : %s\n", c.hotel_id[0] ? c.hotel_id : "(not set - MQTT disabled)");
     printf("  Cart ID  : %s\n", c.cart_id[0] ? c.cart_id : "(not set)");
     char client_id[logic::MQTT_CLIENT_SIZE] = "(not set)";
     if (c.cart_id[0]) {
@@ -415,7 +415,13 @@ void cmd_provision()
         }
     }
     if (ok) {
-        ok = ask("MQTT password (min 12 chars)", cur.pass, c.pass, sizeof c.pass,
+        const char* current_password =
+                strcmp(cur.hotel_id, c.hotel_id) == 0
+                        && strcmp(cur.cart_id, c.cart_id) == 0
+                        && cart_config::valid_mqtt_username(cur.hotel_id, cur.cart_id, cur.user)
+                ? cur.pass
+                : "";
+        ok = ask("MQTT password (min 12 chars)", current_password, c.pass, sizeof c.pass,
                  true, cart_config::valid_mqtt_password);
     }
     if (!ok) { printf("Cancelled, nothing changed.\n"); mute(false); return; }
@@ -447,26 +453,18 @@ void cmd_mqtt_rotate()
         return;
     }
     char expected_user[logic::MQTT_USER_SIZE] = "";
-    bool has_hotel = cur.hotel_id[0] != 0;
-    if (has_hotel) {
-        logic::build_mqtt_username(expected_user, sizeof expected_user, cur.hotel_id, cur.cart_id);
+    if (!cart_config::valid_hotel_id(cur.hotel_id)) {
+        printf("Hotel ID is required for a unique MQTT identity. Run 'provision' first.\n\n");
+        mute(false);
+        return;
     }
+    logic::build_mqtt_username(expected_user, sizeof expected_user, cur.hotel_id, cur.cart_id);
     printf("\n=== ROTATE MQTT CREDENTIALS (keeps hotel, cart, broker, Wi-Fi, calibration) ===\n");
-    if (has_hotel) {
-        printf("  Identity : %s (fixed for hotel %s / cart %s)\n",
-               expected_user, cur.hotel_id, cur.cart_id);
-    }
+    printf("  Identity : %s (fixed for hotel %s / cart %s)\n",
+           expected_user, cur.hotel_id, cur.cart_id);
     char new_user[sizeof cur.user] = "";
     char new_pass[sizeof cur.pass] = "";
-    if (!has_hotel) {
-        if (!ask("MQTT username", cur.user, new_user, sizeof new_user, false, any)) {
-            printf("Cancelled, nothing changed.\n");
-            mute(false);
-            return;
-        }
-    } else {
-        snprintf(new_user, sizeof new_user, "%s", expected_user);
-    }
+    snprintf(new_user, sizeof new_user, "%s", expected_user);
     if (!ask("New MQTT password (min 12 chars)", "", new_pass, sizeof new_pass,
              true, cart_config::valid_mqtt_password)) {
         printf("Cancelled, nothing changed.\n");

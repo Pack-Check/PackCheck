@@ -5,7 +5,7 @@ Contract between the cart firmware (`firmware/`) and the backend. Architecture a
 Broker: EMQX Cloud Serverless (TLS, port 8883). One login per cart for production.
 Cart ID example: `CRT012026`. Hotel ID example: `1`. All topics: `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`
 
-> **Migration / Compatibility:** Existing OTA-updated firmware without a provisioned `hotel_id` in NVS falls back to legacy `packcheck/v1/cart/<cartId>/...` topics until `provision` sets `Hotel ID`. On the backend, setting `MQTT_LEGACY_TOPICS_ENABLED=true` enables temporary dual-subscription compatibility (routing legacy messages only when a canonical cart ID belongs unambiguously to a single hotel). Multi-hotel reuse of the same cart ID requires every shared cart to be provisioned with `hotel_id` and `MQTT_LEGACY_TOPICS_ENABLED=false`.
+> **Migration / Compatibility:** Firmware without a valid `hotel_id` and matching per-cart MQTT credentials now fails closed and does not connect; run `provision` before use. The backend's `MQTT_LEGACY_TOPICS_ENABLED=true` option remains only for temporary legacy-topic consumers and does not enable cart authentication fallback. Set it to `false` for production.
 
 ## Topics
 
@@ -81,4 +81,4 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - [ ] Nearest-cart selection: online && IDLE && fault NONE && EMPTY && battery OK && not updating, nearest `floor`
 - [ ] Frontend: `motion` is a snapshot from the last message, not live
 - [ ] OTA only from a team/admin account; never expose the `ota` topic to hotel staff accounts
-- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); set `MQTT_ALLOW_SHARED_CREDENTIALS=false` and `MQTT_LEGACY_TOPICS_ENABLED=false`; remove any shared test login (shared credentials are allowed for local development brokers only)
+- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); every cart and backend instance uses independently provisioned credentials in all environments; set `MQTT_LEGACY_TOPICS_ENABLED=false`; remove any shared test login

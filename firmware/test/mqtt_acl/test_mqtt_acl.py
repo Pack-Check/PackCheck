@@ -98,24 +98,48 @@ class MqttAclPolicyTests(unittest.TestCase):
             "broker": "cluster.emqxsl.com",
             "backendUsername": "packcheck-backend",
             "otaUsername": "packcheck-ota",
-            "allowSharedCredentials": False,
             "legacyTopicsEnabled": False,
         }
         self.assertEqual(mqtt_acl.validate_production_config(valid_prod), [])
 
-        for shared_user in ("shared", "shared-dev", "dev", "test", "packcheck-dev", "cart-h1-CRT-01"):
-            bad = dict(valid_prod, backendUsername=shared_user)
-            self.assertTrue(mqtt_acl.validate_production_config(bad), shared_user)
-
+        for broker in ("cluster.emqxsl.com", "localhost"):
+            for shared_user in ("shared", "shared-dev", "dev", "test", "packcheck-dev"):
+                bad = dict(valid_prod, broker=broker, backendUsername=shared_user)
+                self.assertTrue(mqtt_acl.validate_production_config(bad), (broker, shared_user))
         self.assertTrue(
-            mqtt_acl.validate_production_config(dict(valid_prod, allowSharedCredentials=True))
+            mqtt_acl.validate_production_config(dict(valid_prod, backendUsername="cart-h1-CRT-01"))
         )
+        for setting in (True, False):
+            self.assertTrue(
+                mqtt_acl.validate_production_config(
+                    dict(valid_prod, allowSharedCredentials=setting)
+                )
+            )
         self.assertTrue(
             mqtt_acl.validate_production_config(dict(valid_prod, legacyTopicsEnabled=True))
         )
         self.assertTrue(
             mqtt_acl.validate_production_config(dict(valid_prod, mqttPassword="never-commit-this"))
         )
+
+    def test_live_broker_checklist_checks_explicit_denials_and_revocation(self) -> None:
+        script = mqtt_acl.render_broker_checklist_script()
+        self.assertIn("expect_pub_denied", script)
+        self.assertIn("expect_sub_denied", script)
+        self.assertIn("expect_auth_denied", script)
+        self.assertNotIn("expect_fail()", script)
+        self.assertIn("expected explicit broker PUBACK authorization denial", script)
+        self.assertIn("expected explicit broker SUBACK authorization denial", script)
+        self.assertIn("PUBACK.*(RC: ?135", script)
+        self.assertIn("SUBACK.*(RC: ?135", script)
+        self.assertIn("CONNACK.*(134|135", script)
+        self.assertIn("cart A sub cart B status", script)
+        self.assertIn("cart A sub cart B task", script)
+        self.assertIn("cart A sub wildcard status", script)
+        self.assertIn("cart A sub wildcard task", script)
+        self.assertIn("revoked cart authentication", script)
+        self.assertIn("cart A sub own task", script)
+        self.assertIn("cart B sub own task", script)
 
     def test_all_cross_cart_channels_are_denied_for_publish_and_subscribe(self) -> None:
         for other in (self.cart_b, self.cart_c):

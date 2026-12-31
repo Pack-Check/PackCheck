@@ -80,16 +80,16 @@ TEST(same_cart_id_in_different_hotels_has_distinct_topics_and_client_ids)
     CHECK(std::strcmp(c1, c2) != 0);
 }
 
-TEST(empty_hotel_id_keeps_legacy_ota_compatibility_fallback)
+TEST(missing_hotel_id_cannot_create_a_cart_topic_or_identity)
 {
     char topic[logic::MQTT_TOPIC_SIZE];
     char client[logic::MQTT_CLIENT_SIZE];
 
-    CHECK(logic::build_cart_topic(topic, sizeof topic, "", "CRT-01", "status"));
-    CHECK_EQ(std::strcmp(topic, "packcheck/v1/cart/CRT-01/status"), 0);
-
-    CHECK(logic::build_mqtt_client_id(client, sizeof client, nullptr, "CRT-01"));
-    CHECK_EQ(std::strcmp(client, "CRT-01"), 0);
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, "", "CRT-01", "status"));
+    CHECK(!logic::build_cart_topic(topic, sizeof topic, nullptr, "CRT-01", "status"));
+    CHECK(!logic::build_mqtt_client_id(client, sizeof client, nullptr, "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("CRT-01", nullptr, "CRT-01"));
+    CHECK(!logic::is_valid_cart_username("cart-CRT-01", "", "CRT-01"));
 }
 
 TEST(invalid_identifiers_or_short_buffers_are_rejected)

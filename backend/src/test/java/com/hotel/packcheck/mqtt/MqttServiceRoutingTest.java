@@ -476,24 +476,28 @@ class MqttServiceRoutingTest {
         assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity("cart-h1-CRT012026"));
         assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity("CART-shared"));
 
-        // Shared development credentials must be rejected in production configuration
-        for (String sharedUser : List.of("shared", "shared-dev", "dev", "local", "test", "guest", "admin", "packcheck-dev")) {
+        for (String sharedUser : List.of(
+                "shared", "shared-dev", "dev", "local", "test", "demo", "default",
+                "guest", "admin", "packcheck", "packcheck-dev"
+        )) {
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> MqttService.validateBackendIdentity(sharedUser, false, "broker.emqxsl.com")
+                    () -> MqttService.validateBackendIdentity(sharedUser)
             );
         }
-        // Local-dev flag cannot be enabled against managed cloud brokers
         assertThrows(
                 IllegalArgumentException.class,
-                () -> MqttService.validateBackendIdentity("shared-dev", true, "cluster1.emqxsl.com")
+                () -> MqttService.validateBackendCredentials("packcheck-backend", null)
         );
         assertThrows(
                 IllegalArgumentException.class,
-                () -> MqttService.validateBackendIdentity("shared-dev", true, "cluster1.s1.eu.hivemq.cloud")
+                () -> MqttService.validateBackendCredentials("packcheck-backend", "  ")
         );
-        // Allowed only for local development broker
-        MqttService.validateBackendIdentity("shared-dev", true, "localhost");
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> MqttService.validateBackendCredentials("shared-dev", "test-password")
+        );
+        MqttService.validateBackendCredentials("packcheck-backend", "dedicated-test-password");
     }
 
     @Test

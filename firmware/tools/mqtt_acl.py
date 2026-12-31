@@ -353,8 +353,8 @@ def render_mosquitto_acl(carts: Sequence[CartIdentity]) -> str:
 def validate_production_config(cfg: dict[str, Any]) -> List[str]:
     """Return violations for a non-secret deployment config descriptor."""
     errors: List[str] = []
-    if cfg.get("allowSharedCredentials") is True:
-        errors.append("allowSharedCredentials must be false in production")
+    if "allowSharedCredentials" in cfg:
+        errors.append("allowSharedCredentials is no longer supported; remove it")
     if cfg.get("legacyTopicsEnabled") is True:
         errors.append("legacyTopicsEnabled must be false in production")
     broker = str(cfg.get("broker", "")).strip()
@@ -495,24 +495,71 @@ def render_broker_checklist_script() -> str:
 #   MQTT_PORT=8883
 #   CART_A_USER=cart-h1-CRT-01  CART_A_PASS=...  CART_A_CLIENT=h1-CRT-01
 #   CART_B_USER=cart-h1-CRT-02  CART_B_PASS=...  CART_B_CLIENT=h1-CRT-02
-#   CART_C_USER=cart-h2-CRT-01  CART_C_PASS=...  CART_C_CLIENT=h2-CRT-01
+#   REVOKED_USER=cart-h1-CRT-99 REVOKED_PASS=... REVOKED_CLIENT=h1-CRT-99
 #   BACKEND_USER=packcheck-backend  BACKEND_PASS=...
 #   OTA_USER=packcheck-ota          OTA_PASS=...
 set -uo pipefail
 
 BROKER="${MQTT_BROKER:?set MQTT_BROKER}"
 PORT="${MQTT_PORT:-8883}"
-TLS=(--capath /etc/ssl/certs -h "$BROKER" -p "$PORT" -V mqttv311 -q 1)
+: "${CART_A_USER:?set CART_A_USER}"
+: "${CART_A_PASS:?set CART_A_PASS}"
+: "${CART_A_CLIENT:?set CART_A_CLIENT}"
+: "${CART_B_USER:?set CART_B_USER}"
+: "${CART_B_PASS:?set CART_B_PASS}"
+: "${CART_B_CLIENT:?set CART_B_CLIENT}"
+: "${REVOKED_USER:?set REVOKED_USER}"
+: "${REVOKED_PASS:?set REVOKED_PASS}"
+: "${REVOKED_CLIENT:?set REVOKED_CLIENT}"
+: "${BACKEND_USER:?set BACKEND_USER}"
+: "${BACKEND_PASS:?set BACKEND_PASS}"
+: "${OTA_USER:?set OTA_USER}"
+: "${OTA_PASS:?set OTA_PASS}"
+TLS=(--capath /etc/ssl/certs -h "$BROKER" -p "$PORT" -V mqttv5 -q 1)
 
-expect_fail() {
+expect_pub_denied() {
   local label="$1"; shift
-  if "$@" >/dev/null 2>&1; then
-    echo "FAIL (unexpectedly allowed): $label"; exit 1
+  local output
+  output=$("$@" -d 2>&1)
+  if grep -Eiq 'PUBACK.*(RC: ?135|not authorized|not authorised)' <<<"$output"; then
+    echo "PASS (broker denied publish): $label"
   else
-    echo "PASS (denied): $label"
+    echo "FAIL (expected explicit broker PUBACK authorization denial): $label"; exit 1
   fi
 }
-expect_ok() {
+expect_sub_denied() {
+  local label="$1"; shift
+  local output status
+  output=$("$@" -d 2>&1)
+  status=$?
+  if grep -Eiq 'SUBACK.*(RC: ?135|not authorized|not authorised)' <<<"$output"; then
+    echo "PASS (broker denied subscription): $label"
+  else
+    echo "FAIL (expected explicit broker SUBACK authorization denial): $label (exit $status)"; exit 1
+  fi
+}
+expect_sub_allowed() {
+  local label="$1"; shift
+  local output status
+  output=$("$@" -d 2>&1)
+  status=$?
+  if [[ "$status" -eq 0 ]] && grep -Eiq 'SUBACK.*RC: ?[012]([^0-9]|$)' <<<"$output"; then
+    echo "PASS (broker allowed subscription): $label"
+  else
+    echo "FAIL (expected successful broker SUBACK): $label (exit $status)"; exit 1
+  fi
+}
+expect_auth_denied() {
+  local label="$1"; shift
+  local output
+  output=$("$@" -d 2>&1)
+  if grep -Eiq 'CONNACK.*(134|135|not authorized|not authorised)' <<<"$output"; then
+    echo "PASS (broker rejected authentication): $label"
+  else
+    echo "FAIL (expected explicit broker authentication rejection): $label"; exit 1
+  fi
+}
+expect_pub_allowed() {
   local label="$1"; shift
   if "$@" >/dev/null 2>&1; then
     echo "PASS (allowed): $label"
@@ -521,22 +568,32 @@ expect_ok() {
   fi
 }
 
-# Positive: cart A publishes own status & online
-expect_ok "cart A pub own status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/status" -m '{"taskStatus":"IDLE"}'
-# Negative: cross-cart & cross-hotel publish denied
-expect_fail "cart A pub cart B status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/status" -m '{"taskStatus":"IDLE"}'
-expect_fail "cart A pub hotel 2 CRT-01 status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/2/cart/CRT-01/status" -m '{"taskStatus":"IDLE"}'
-# Negative: cart cannot publish OTA or task
-expect_fail "cart A pub own ota" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{}'
-expect_fail "cart A pub own task" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{}'
-# Negative: retained task publish denied for backend & cart
-expect_fail "backend pub RETAINED task" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -r -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{"taskId":"RET-TEST"}'
-# Positive: backend non-retained task allowed, backend denied OTA
-expect_ok "backend pub non-retained task" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{"taskId":"ACL-TEST","action":"cancel"}'
-expect_fail "backend pub ota" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{}'
-# Positive: OTA publisher allowed on .../ota, denied on .../task
-expect_ok "ota user pub ota" mosquitto_pub "${TLS[@]}" -u "$OTA_USER" -P "$OTA_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{"version":"0.0.0","url":"invalid"}'
-expect_fail "ota user pub task" mosquitto_pub "${TLS[@]}" -u "$OTA_USER" -P "$OTA_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{}'
+# Cart A and B retain their own permitted publish and subscribe access.
+expect_pub_allowed "cart A pub own status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/status" -m '{"taskStatus":"IDLE"}'
+expect_sub_allowed "cart A sub own task" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -E
+expect_sub_allowed "cart A sub own mode" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/mode" -E
+expect_sub_allowed "cart A sub own ota" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -E
+expect_pub_allowed "cart B pub own status" mosquitto_pub "${TLS[@]}" -i "$CART_B_CLIENT" -u "$CART_B_USER" -P "$CART_B_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/status" -m '{"taskStatus":"IDLE"}'
+expect_sub_allowed "cart B sub own task" mosquitto_sub "${TLS[@]}" -i "$CART_B_CLIENT" -u "$CART_B_USER" -P "$CART_B_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/task" -E
+
+# These tests require an explicit broker PUBACK authorization failure, not a generic command failure.
+expect_pub_denied "cart A pub cart B status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/status" -m '{"taskStatus":"IDLE"}'
+expect_pub_denied "cart A pub hotel 2 CRT-01 status" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/2/cart/CRT-01/status" -m '{"taskStatus":"IDLE"}'
+expect_pub_denied "cart A pub own ota" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{}'
+expect_pub_denied "cart A pub own task" mosquitto_pub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{}'
+# Cart A cannot subscribe to Cart B topics or wildcard filters spanning carts.
+expect_sub_denied "cart A sub cart B status" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/status" -E
+expect_sub_denied "cart A sub cart B task" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/1/cart/CRT-02/task" -E
+expect_sub_denied "cart A sub wildcard status" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/+/cart/+/status" -E
+expect_sub_denied "cart A sub wildcard task" mosquitto_sub "${TLS[@]}" -i "$CART_A_CLIENT" -u "$CART_A_USER" -P "$CART_A_PASS" -t "packcheck/v1/hotel/+/cart/+/task" -E
+# Retained task publishes are explicitly denied.
+expect_pub_denied "backend pub RETAINED task" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -r -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{"taskId":"RET-TEST"}'
+expect_pub_allowed "backend pub non-retained task" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{"taskId":"ACL-TEST","action":"cancel"}'
+expect_pub_denied "backend pub ota" mosquitto_pub "${TLS[@]}" -u "$BACKEND_USER" -P "$BACKEND_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{}'
+expect_pub_allowed "ota user pub ota" mosquitto_pub "${TLS[@]}" -u "$OTA_USER" -P "$OTA_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/ota" -m '{"version":"0.0.0","url":"invalid"}'
+expect_pub_denied "ota user pub task" mosquitto_pub "${TLS[@]}" -u "$OTA_USER" -P "$OTA_PASS" -t "packcheck/v1/hotel/1/cart/CRT-01/task" -m '{}'
+# A revoked identity must fail the MQTT 5 CONNACK authentication check.
+expect_auth_denied "revoked cart authentication" mosquitto_pub "${TLS[@]}" -i "$REVOKED_CLIENT" -u "$REVOKED_USER" -P "$REVOKED_PASS" -t "packcheck/v1/hotel/1/cart/CRT-99/status" -m '{"taskStatus":"IDLE"}'
 echo "All live broker ACL checks passed."
 """
 

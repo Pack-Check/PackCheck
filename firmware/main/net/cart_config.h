@@ -17,7 +17,7 @@
 namespace cart_config {
 
 struct Config {
-    char     hotel_id[24];    // positive hotel ID (optional for OTA legacy fallback)
+    char     hotel_id[24];    // positive hotel ID, required for per-cart MQTT identity
     char     cart_id[32];     // letters, digits, - and _ (used in topics)
     char     host[128];       // broker hostname
     uint16_t port;            // 8883 = MQTT over TLS
@@ -28,7 +28,7 @@ struct Config {
 constexpr uint16_t DEFAULT_PORT = 8883;
 
 bool     init();                    // load from flash
-bool     provisioned();             // cart id + host present
+bool     provisioned();             // cart id + host present; MQTT startup validates identity and credentials
 Config   get();                     // copy
 bool     save(const Config& c);     // validate + write + bump generation
 // Rotate only MQTT credentials in NVS without overwriting hotel_id, cart_id,

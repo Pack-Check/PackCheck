@@ -36,7 +36,7 @@ and answer: hotel ID, cart ID, broker host, broker port (8883), MQTT username,
 MQTT password. Enter keeps the current value, Ctrl+C cancels.
 `show` prints the settings (password hidden), `clear` erases them.
 Stored in flash; survives firmware and OTA updates. (Carts upgraded over OTA without
-a stored hotel ID temporarily use legacy `packcheck/v1/cart/<id>/...` topics until provisioned.)
+a stored hotel ID or matching per-cart credentials fail closed and cannot connect until provisioned.)
 
 ## MQTT messages (backend contract)
 

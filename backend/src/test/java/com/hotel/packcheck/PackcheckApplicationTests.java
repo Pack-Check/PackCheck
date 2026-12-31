@@ -19,8 +19,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 		"FIREBASE_DATABASE_URL=https://test.firebaseio.com",
 		"FIREBASE_CREDENTIALS_PATH=test-service-account.json",
 		"MQTT_BROKER=localhost",
-		"MQTT_USERNAME=test",
-		"MQTT_PASSWORD=test",
+		"MQTT_USERNAME=packcheck-backend-test",
+		"MQTT_PASSWORD=dedicated-test-password",
 		"JWT_SECRET=PackCheckTestSecretKeyMustBeAtLeast32BytesLong",
 		"JWT_EXPIRATION=86400000"
 })

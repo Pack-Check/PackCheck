@@ -1,8 +1,7 @@
 /* =========================================================
  * Module  : mqtt_topics (logic)
  * Purpose : Pure validation and topic formatting for PackCheck
- *           hotel-scoped MQTT cart topics (with legacy fallback
- *           when hotel_id has not yet been provisioned in NVS).
+ *           hotel-scoped MQTT cart topics and per-cart identities.
  * Notes   : Header-only C++17 with no ESP-IDF dependencies so
  *           host unit tests can test the exact firmware rules.
  * ========================================================= */
@@ -55,21 +54,18 @@ inline bool build_cart_topic(char* out, size_t out_len,
     if (!out || out_len == 0) return false;
     out[0] = '\0';
 
-    if (!valid_cart_id(cart_id) || !suffix || !suffix[0]) return false;
+    if (!valid_hotel_id(hotel_id)
+            || !valid_cart_id(cart_id)
+            || !suffix
+            || !suffix[0]) {
+        return false;
+    }
     for (const char* p = suffix; *p; p++) {
         if (isspace((unsigned char)*p) || *p == '+' || *p == '#') return false;
     }
 
-    int written;
-    if (hotel_id && hotel_id[0]) {
-        if (!valid_hotel_id(hotel_id)) return false;
-        written = snprintf(out, out_len, "packcheck/v1/hotel/%s/cart/%s/%s",
+    int written = snprintf(out, out_len, "packcheck/v1/hotel/%s/cart/%s/%s",
                            hotel_id, cart_id, suffix);
-    } else {
-        // Backward compatibility for OTA-updated devices not yet provisioned with hotel_id.
-        written = snprintf(out, out_len, "packcheck/v1/cart/%s/%s",
-                           cart_id, suffix);
-    }
 
     if (written < 0 || (size_t)written >= out_len) {
         out[0] = '\0';
@@ -85,15 +81,9 @@ inline bool build_mqtt_client_id(char* out, size_t out_len,
     if (!out || out_len == 0) return false;
     out[0] = '\0';
 
-    if (!valid_cart_id(cart_id)) return false;
+    if (!valid_hotel_id(hotel_id) || !valid_cart_id(cart_id)) return false;
 
-    int written;
-    if (hotel_id && hotel_id[0]) {
-        if (!valid_hotel_id(hotel_id)) return false;
-        written = snprintf(out, out_len, "h%s-%s", hotel_id, cart_id);
-    } else {
-        written = snprintf(out, out_len, "%s", cart_id);
-    }
+    int written = snprintf(out, out_len, "h%s-%s", hotel_id, cart_id);
 
     if (written < 0 || (size_t)written >= out_len) {
         out[0] = '\0';
