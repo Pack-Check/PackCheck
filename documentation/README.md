@@ -67,6 +67,13 @@ Topics, payloads, retain rules, when the cart sends status, OTA states and the b
 
 ---
 
+### 🔐 [`mqtt-security.md`](mqtt-security.md)
+**Per-cart MQTT identities, broker ACLs & credential lifecycle.**
+
+Deterministic naming (`cart-h<hotelId>-<cartId>`), deny-by-default EMQX/Mosquitto ACL matrix, provisioning, credential rotation (`mqtt-rotate`), revocation, and live broker acceptance checklist.
+
+---
+
 ### 🏗️ [`structure.md`](structure.md)
 **File system and directory architecture specification.**
 

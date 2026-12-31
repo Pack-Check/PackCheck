@@ -19,8 +19,8 @@
  *             Before restarting for a firmware update the cart itself
  *             publishes {"online":false,"reason":"update"} and
  *             disconnects cleanly (the broker then drops the Last Will).
- *             (If hotel_id is not yet provisioned after an OTA upgrade, falls back to
- *             legacy packcheck/v1/cart/<id>/... topics until provisioned.)
+ *             MQTT startup fails closed until the hotel-scoped username and password
+ *             are provisioned; legacy topic formatting is not used for broker access.
  *           - Retained task messages are ignored (always stale).
  *           - Task events while offline are queued (16, RAM) and sent
  *             after the reconnect with "ago" (seconds since the event).

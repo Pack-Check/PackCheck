@@ -82,6 +82,8 @@ public class MqttConfig {
     public static class Topics {
 
         private String status;
+        private String online;
+        private String otaState;
         private String task;
         private String floor;
         private String mode;
@@ -92,6 +94,22 @@ public class MqttConfig {
 
         public void setStatus(String status) {
             this.status = status;
+        }
+
+        public String getOnline() {
+            return online;
+        }
+
+        public void setOnline(String online) {
+            this.online = online;
+        }
+
+        public String getOtaState() {
+            return otaState;
+        }
+
+        public void setOtaState(String otaState) {
+            this.otaState = otaState;
         }
 
         public String getTask() {

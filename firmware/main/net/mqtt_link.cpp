@@ -276,6 +276,21 @@ void destroy_client()
 void create_client()
 {
     s_cfg = cart_config::get();
+    if (!cart_config::valid_hotel_id(s_cfg.hotel_id)) {
+        ESP_LOGE(TAG, "Hotel ID missing or invalid; unique MQTT identity cannot be verified; MQTT client not started");
+        return;
+    }
+    if (!cart_config::valid_mqtt_username(s_cfg.hotel_id, s_cfg.cart_id, s_cfg.user)) {
+        ESP_LOGE(TAG, "Invalid MQTT username; expected cart-h%s-%s; MQTT client not started",
+                 s_cfg.hotel_id, s_cfg.cart_id);
+        return;
+    }
+    if (!cart_config::valid_mqtt_password(s_cfg.pass)) {
+        ESP_LOGE(TAG, "MQTT password missing or too short (min %u chars); MQTT client not started",
+                 (unsigned)logic::MQTT_PASS_MIN_LEN);
+        return;
+    }
+
     bool topics_ok =
         logic::build_cart_topic(s_topic_status, sizeof s_topic_status, s_cfg.hotel_id, s_cfg.cart_id, "status") &&
         logic::build_cart_topic(s_topic_task,   sizeof s_topic_task,   s_cfg.hotel_id, s_cfg.cart_id, "task") &&
@@ -294,9 +309,9 @@ void create_client()
     m.broker.address.port      = s_cfg.port;
     m.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
     m.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;   // verify the broker
-    m.credentials.client_id    = s_client_id;     // scoped by hotel + cart when hotel_id is set
-    m.credentials.username     = s_cfg.user[0] ? s_cfg.user : nullptr;
-    m.credentials.authentication.password = s_cfg.pass[0] ? s_cfg.pass : nullptr;
+    m.credentials.client_id    = s_client_id;
+    m.credentials.username     = s_cfg.user;
+    m.credentials.authentication.password = s_cfg.pass;
     m.session.keepalive        = KEEPALIVE_S;
     m.session.last_will.topic  = s_topic_online;   // broker announces us offline
     m.session.last_will.msg    = OFFLINE_MSG;
@@ -307,13 +322,8 @@ void create_client()
     s_client = esp_mqtt_client_init(&m);
     if (!s_client) { ESP_LOGE(TAG, "Client init failed"); return; }
     esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, on_event, nullptr);
-    if (s_cfg.hotel_id[0]) {
-        ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/hotel/%s/cart/%s/...",
-                 s_cfg.host, s_cfg.port, s_cfg.hotel_id, s_cfg.cart_id);
-    } else {
-        ESP_LOGW(TAG, "Hotel ID not set; using legacy topics packcheck/v1/cart/%s/... (broker %s:%u)",
-                 s_cfg.cart_id, s_cfg.host, s_cfg.port);
-    }
+    ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/hotel/%s/cart/%s/...",
+             s_cfg.host, s_cfg.port, s_cfg.hotel_id, s_cfg.cart_id);
 }
 
 // ---------------------------------------------------------

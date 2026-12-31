@@ -164,6 +164,7 @@ public class MqttService implements MqttCallback {
     public void connect() {
 
         try {
+            validateBackendCredentials(mqttConfig.getUsername(), mqttConfig.getPassword());
 
             String serverUri =
                     "ssl://" +
@@ -185,10 +186,7 @@ public class MqttService implements MqttCallback {
                     mqttConfig.getUsername()
             );
 
-            options.setPassword(
-                    mqttConfig.getPassword()
-                            .getBytes(StandardCharsets.UTF_8)
-            );
+            options.setPassword(mqttConfig.getPassword().getBytes(StandardCharsets.UTF_8));
 
             options.setAutomaticReconnect(true);
             options.setCleanStart(true);
@@ -239,6 +237,8 @@ public class MqttService implements MqttCallback {
         MqttConfig.Topics configured = mqttConfig.getTopics();
         if (configured != null) {
             addIfPresent(topics, configured.getStatus());
+            addIfPresent(topics, configured.getOnline());
+            addIfPresent(topics, configured.getOtaState());
             addIfPresent(topics, configured.getTask());
             addIfPresent(topics, configured.getFloor());
             addIfPresent(topics, configured.getMode());
@@ -576,6 +576,18 @@ public class MqttService implements MqttCallback {
             return new ParsedCartTopic(hotelId, cartId, channel, false);
         }
 
+        if (parts.length == 8
+                && "packcheck".equals(parts[0])
+                && "v1".equals(parts[1])
+                && "hotel".equals(parts[2])
+                && "cart".equals(parts[4])
+                && "ota".equals(parts[6])
+                && "state".equals(parts[7])) {
+            Long hotelId = parsePositiveHotelId(parts[3]);
+            String cartId = validateCartIdSegment(parts[5]);
+            return new ParsedCartTopic(hotelId, cartId, "ota/state", false);
+        }
+
         if (parts.length == 5
                 && "packcheck".equals(parts[0])
                 && "v1".equals(parts[1])
@@ -583,6 +595,16 @@ public class MqttService implements MqttCallback {
             String cartId = validateCartIdSegment(parts[3]);
             String channel = validateChannel(parts[4]);
             return new ParsedCartTopic(null, cartId, channel, true);
+        }
+
+        if (parts.length == 6
+                && "packcheck".equals(parts[0])
+                && "v1".equals(parts[1])
+                && "cart".equals(parts[2])
+                && "ota".equals(parts[4])
+                && "state".equals(parts[5])) {
+            String cartId = validateCartIdSegment(parts[3]);
+            return new ParsedCartTopic(null, cartId, "ota/state", true);
         }
 
         throw new IllegalArgumentException("Unsupported MQTT topic structure: " + topic);
@@ -937,6 +959,61 @@ public class MqttService implements MqttCallback {
         return objectMapper.writeValueAsString(
                 payloadMap
         );
+    }
+
+    static String buildCartClientId(Long hotelId, String cartId) {
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException("Hotel ID must be a positive number.");
+        }
+        String validCartId = validateCartIdSegment(cartId);
+        return "h" + hotelId + "-" + validCartId;
+    }
+
+    static String buildCartUsername(Long hotelId, String cartId) {
+        return "cart-" + buildCartClientId(hotelId, cartId);
+    }
+
+    private static final Set<String> SHARED_DEV_USERNAMES = Set.of(
+            "shared",
+            "shared-dev",
+            "dev",
+            "local",
+            "test",
+            "demo",
+            "default",
+            "guest",
+            "admin",
+            "packcheck",
+            "packcheck-dev"
+    );
+
+    static void validateBackendIdentity(String username) {
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException(
+                    "MQTT_USERNAME must be set to a dedicated backend identity."
+            );
+        }
+        String normalized = username.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("cart-")) {
+            throw new IllegalArgumentException(
+                    "Backend MQTT username must not use a per-cart identity (cart-*)."
+            );
+        }
+        if (SHARED_DEV_USERNAMES.contains(normalized)) {
+            throw new IllegalArgumentException(
+                    "Shared/development MQTT username '" + username
+                            + "' is not a dedicated backend identity."
+            );
+        }
+    }
+
+    static void validateBackendCredentials(String username, String password) {
+        validateBackendIdentity(username);
+        if (password == null || password.isBlank()) {
+            throw new IllegalArgumentException(
+                    "MQTT_PASSWORD must be set to a dedicated backend credential."
+            );
+        }
     }
 
     static String buildHotelCartTopic(

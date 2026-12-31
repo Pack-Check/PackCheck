@@ -444,6 +444,71 @@ class MqttServiceRoutingTest {
         assertEquals("task-timeout-1", ex.getTaskId());
     }
 
+    @Test
+    void parsesOnlineAndOtaStateTopicsWithoutDroppingOrCrossRouting() {
+        var online = MqttService.parseTopic("packcheck/v1/hotel/4/cart/CRT-10/online");
+        assertEquals(4L, online.hotelId());
+        assertEquals("CRT-10", online.cartId());
+        assertEquals("online", online.channel());
+        assertFalse(online.legacy());
+
+        var otaState = MqttService.parseTopic("packcheck/v1/hotel/4/cart/CRT-10/ota/state");
+        assertEquals(4L, otaState.hotelId());
+        assertEquals("CRT-10", otaState.cartId());
+        assertEquals("ota/state", otaState.channel());
+        assertFalse(otaState.legacy());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> MqttService.parseTopic("packcheck/v1/hotel/4/cart/CRT-10/ota/other"));
+        assertThrows(IllegalArgumentException.class,
+                () -> MqttService.parseTopic("packcheck/v1/hotel/4/cart/CRT-10/status/extra"));
+    }
+
+    @Test
+    void deterministicCartIdentityMatchesFirmwareAndRejectsCartUsernameForBackend() {
+        assertEquals("h1-CRT012026", MqttService.buildCartClientId(1L, "CRT012026"));
+        assertEquals("cart-h1-CRT012026", MqttService.buildCartUsername(1L, "CRT012026"));
+        assertEquals("cart-h2-CRT012026", MqttService.buildCartUsername(2L, "CRT012026"));
+
+        MqttService.validateBackendIdentity("packcheck-backend");
+        assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity(null));
+        assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity("   "));
+        assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity("cart-h1-CRT012026"));
+        assertThrows(IllegalArgumentException.class, () -> MqttService.validateBackendIdentity("CART-shared"));
+
+        for (String sharedUser : List.of(
+                "shared", "shared-dev", "dev", "local", "test", "demo", "default",
+                "guest", "admin", "packcheck", "packcheck-dev"
+        )) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> MqttService.validateBackendIdentity(sharedUser)
+            );
+        }
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> MqttService.validateBackendCredentials("packcheck-backend", null)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> MqttService.validateBackendCredentials("packcheck-backend", "  ")
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> MqttService.validateBackendCredentials("shared-dev", "test-password")
+        );
+        MqttService.validateBackendCredentials("packcheck-backend", "dedicated-test-password");
+    }
+
+    @Test
+    void publishTaskRequestNeverSetsRetainedFlag() throws Exception {
+        service.publishTaskRequest(1L, "CRT-10", 2, "202", TaskType.CHECK_IN, "task-nonret-1");
+
+        ArgumentCaptor<MqttMessage> msgCaptor = ArgumentCaptor.forClass(MqttMessage.class);
+        verify(mqttClient).publish(eq("packcheck/v1/hotel/1/cart/CRT-10/task"), msgCaptor.capture());
+        assertFalse(msgCaptor.getValue().isRetained());
+    }
+
     private static Cart cart(String cartId, long hotelId) {
         Hotel hotel = new Hotel();
         hotel.setHotelId(hotelId);

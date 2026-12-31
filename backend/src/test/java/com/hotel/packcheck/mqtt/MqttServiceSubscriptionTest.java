@@ -285,6 +285,24 @@ class MqttServiceSubscriptionTest {
         verify(mqttClient, times(8)).subscribe(anyString(), anyInt());
     }
 
+    @Test
+    void reconnectSubscribesToOnlineAndOtaStateWhenConfigured() throws Exception {
+        String onlineTopic = "packcheck/v1/hotel/+/cart/+/online";
+        String otaStateTopic = "packcheck/v1/hotel/+/cart/+/ota/state";
+        mqttConfig.getTopics().setOnline(onlineTopic);
+        mqttConfig.getTopics().setOtaState(otaStateTopic);
+
+        assertDoesNotThrow(() -> service.connectComplete(true, "ssl://broker:8883"));
+
+        verify(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(onlineTopic), eq(1));
+        verify(mqttClient).subscribe(eq(otaStateTopic), eq(1));
+        verify(mqttClient).subscribe(eq(TASK_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(FLOOR_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(MODE_TOPIC), eq(1));
+        verify(mqttClient, times(6)).subscribe(anyString(), anyInt());
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
