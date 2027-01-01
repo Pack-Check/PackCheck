@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parents[2] / "tools"
@@ -31,7 +33,10 @@ def _clean_24h_log() -> list[str]:
         "[2026-12-27T12:00:09.500Z] I (43209500) mqtt: Sending 1 event(s) from while offline",
         "[2026-12-27T12:00:09.510Z] I (43209510) mqtt: TX {\"taskStatus\":\"WAITING_FOR_ACCEPT\",\"taskId\":\"T-10\",\"occupancy\":\"EMPTY\",\"motion\":\"STATIONARY\",\"floor\":1,\"battery\":-1,\"fault\":\"NONE\",\"ago\":7}",
         "[2026-12-27T12:00:09.520Z] I (43209520) mqtt: TX {\"taskStatus\":\"WAITING_FOR_ACCEPT\",\"taskId\":\"T-10\",\"occupancy\":\"EMPTY\",\"motion\":\"STATIONARY\",\"floor\":1,\"battery\":-1,\"fault\":\"NONE\",\"fw\":\"0.15.3\",\"rssi\":-59,\"up\":43209}",
-        "[2026-12-28T00:01:00.000Z] I (86460000) heartbeat: #1441 up 86460s | RAM 191 KB (min 179 KB, max 108 KB) | PSRAM 7850 KB | MQTT CONNECTED c=2 d=1 q=0 ef=0 dr=0",
+        "[2026-12-27T18:00:00.000Z] W (64800000) mqtt: Wi-Fi down: MQTT paused",
+        "[2026-12-27T18:02:00.000Z] I (64920000) mqtt: CONNECTED to broker.example:8883 as \"h1-CRT01\" (connects=3 disconnects=2 queued=0)",
+        "[2026-12-27T18:02:01.500Z] I (64921500) mqtt: TX {\"taskStatus\":\"IDLE\",\"occupancy\":\"EMPTY\",\"motion\":\"STATIONARY\",\"floor\":1,\"battery\":-1,\"fault\":\"NONE\",\"fw\":\"0.15.3\",\"rssi\":-60,\"up\":64921}",
+        "[2026-12-28T00:01:00.000Z] I (86460000) heartbeat: #1441 up 86460s | RAM 191 KB (min 179 KB, max 108 KB) | PSRAM 7850 KB | MQTT CONNECTED c=3 d=2 q=0 ef=0 dr=0",
     ]
 
 
@@ -40,8 +45,9 @@ class SoakAnalyzerTests(unittest.TestCase):
         report = soak_test.analyze_log_lines(_clean_24h_log(), target_hours=24.0)
         self.assertEqual(report["overall"], "PASS")
         self.assertEqual(report["device"]["firmware_version"], "0.15.3")
-        self.assertEqual(report["mqtt"]["connects"], 2)
-        self.assertEqual(report["mqtt"]["disconnects"], 1)
+        self.assertEqual(report["mqtt"]["connects"], 3)
+        self.assertEqual(report["mqtt"]["broker_disconnects"], 1)
+        self.assertEqual(report["mqtt"]["wifi_pauses"], 1)
         self.assertEqual(report["mqtt"]["offline_kept"], 1)
         self.assertEqual(report["mqtt"]["offline_flushes"], 1)
 
@@ -108,11 +114,111 @@ class SoakAnalyzerTests(unittest.TestCase):
     def test_secret_redaction_strips_credentials(self) -> None:
         password = "fixture" + "-password"
         token = "fixture" + "-token"
-        raw = 'MQTT ' + "pass" + f'word="{password}" token={token} host=broker.example'
+        jwt = "eyJ.header.payload"
+        raw = (
+            'MQTT ' + "pass" + f'word="{password}" token={token} '
+            f'Authorization: Bearer {jwt} '
+            'url=mqtts://cart-h1-01:supersecret@broker.example:8883 '
+            'signing_key=abc123 host=broker.example'
+        )
         redacted = soak_test.redact_secrets(raw)
         self.assertNotIn(password, redacted)
         self.assertNotIn(token, redacted)
+        self.assertNotIn(jwt, redacted)
+        self.assertNotIn("supersecret", redacted)
+        self.assertNotIn("abc123", redacted)
         self.assertIn("broker.example", redacted)
+        self.assertEqual(soak_test.find_unredacted_secrets(redacted), [])
+
+    def test_secret_redaction_strips_pem_private_key(self) -> None:
+        pem = (
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEowIBAAKCAQEAtestkeymaterial\n"
+            "-----END RSA PRIVATE KEY-----"
+        )
+        redacted = soak_test.redact_secrets(pem)
+        self.assertNotIn("testkeymaterial", redacted)
+        self.assertEqual(soak_test.find_unredacted_secrets(redacted), [])
+
+    def test_psram_and_largest_block_degradation_fail(self) -> None:
+        psram_lines = [
+            "[2026-12-27T00:00:00.000Z] I (100) sysinfo: PackCheck cart firmware",
+            "[2026-12-27T00:00:00.060Z] I (160) sysinfo: Last reset  : POWER_ON",
+            "[2026-12-27T00:01:00.000Z] I (60000) heartbeat: #1 up 60s | RAM 192 KB (min 185 KB, max 110 KB) | PSRAM 7850 KB",
+            "[2026-12-27T12:01:00.000Z] I (43260000) heartbeat: #721 up 43260s | RAM 192 KB (min 185 KB, max 110 KB) | PSRAM 7700 KB",
+        ]
+        self.assertEqual(
+            soak_test.analyze_log_lines(psram_lines, target_hours=24.0)["checks"]["heap_stability"]["status"],
+            "FAIL",
+        )
+
+        frag_lines = [
+            "[2026-12-27T00:00:00.000Z] I (100) sysinfo: PackCheck cart firmware",
+            "[2026-12-27T00:00:00.060Z] I (160) sysinfo: Last reset  : POWER_ON",
+            "[2026-12-27T00:01:00.000Z] I (60000) heartbeat: #1 up 60s | RAM 192 KB (min 185 KB, max 110 KB) | PSRAM 7850 KB",
+            "[2026-12-27T12:01:00.000Z] I (43260000) heartbeat: #721 up 43260s | RAM 192 KB (min 185 KB, max 80 KB) | PSRAM 7850 KB",
+        ]
+        self.assertEqual(
+            soak_test.analyze_log_lines(frag_lines, target_hours=24.0)["checks"]["heap_stability"]["status"],
+            "FAIL",
+        )
+
+    def test_requires_both_broker_and_wifi_outage_for_mqtt_recovery_pass(self) -> None:
+        broker_only = [
+            line for line in _clean_24h_log() if "Wi-Fi down" not in line
+        ]
+        report = soak_test.analyze_log_lines(broker_only, target_hours=24.0)
+        self.assertEqual(report["checks"]["mqtt_recovery"]["status"], "INCONCLUSIVE")
+        self.assertEqual(report["overall"], "INCONCLUSIVE")
+
+
+class SoakArtifactVerificationTests(unittest.TestCase):
+    def _write_valid_bundle(self, root: pathlib.Path, *, physical: bool = True) -> None:
+        log_lines = _clean_24h_log()
+        (root / "soak.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+        report = soak_test.analyze_log_lines(log_lines, target_hours=24.0, source="hardware_capture")
+        (root / "summary.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        (root / "summary.md").write_text(soak_test.format_markdown_report(report), encoding="utf-8")
+        meta = {
+            "firmware_version": "0.15.3",
+            "git_commit_sha": "abcdef1234567890",
+            "hardware": "ESP32-S3 N16R8",
+            "board_revision": "rev-1.0",
+            "cart_id": "CRT-SOAK-01",
+            "hotel_id": "1",
+            "broker_host": "staging-broker.example",
+            "power_mode": "auto",
+            "attached_hardware": "VL53L0X x2, MPU6050, MAX17048, ILI9341",
+            "environment": "22C indoor bench",
+            "physical_hardware": physical,
+            "credentials_recorded": False,
+        }
+        (root / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    def test_valid_hardware_bundle_passes_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_valid_bundle(root, physical=True)
+            ok, errors = soak_test.verify_artifact_dir(root, min_hours=24.0)
+            self.assertTrue(ok, errors)
+
+    def test_host_simulation_bundle_rejected_as_release_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_valid_bundle(root, physical=False)
+            ok, errors = soak_test.verify_artifact_dir(root, min_hours=24.0)
+            self.assertFalse(ok)
+            self.assertTrue(any("physical_hardware" in e for e in errors))
+
+    def test_unredacted_secret_rejected_by_artifact_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_valid_bundle(root, physical=True)
+            with (root / "soak.log").open("a", encoding="utf-8") as fh:
+                fh.write("Authorization: Bearer leaked.jwt.value\n")
+            ok, errors = soak_test.verify_artifact_dir(root, min_hours=24.0)
+            self.assertFalse(ok)
+            self.assertTrue(any("bearer_token" in e for e in errors))
 
 
 class SoakSimulationTests(unittest.TestCase):

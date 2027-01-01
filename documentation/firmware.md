@@ -224,22 +224,46 @@ The firmware emits the telemetry required for a repeatable 24–72 h stability r
 Start timestamped capture on the host PC (requires Python 3.10+; `pyserial` only needed for `--port`, otherwise pipe `idf.py monitor`):
 
 ```bash
-# Option A: pipe ESP-IDF monitor output (no extra pip dependencies)
-idf.py -C firmware -p COMx monitor | python firmware/tools/soak_test.py capture --input - \
-  --output-dir soak-artifacts/run-001 \
+# Option A: direct serial capture (preferred for physical hardware; marks physical_hardware=true)
+python firmware/tools/soak_test.py capture \
+  --port COMx --baud 115200 \
+  --output-dir firmware/test-artifacts/run-001 \
   --firmware-version 0.15.3 \
+  --git-commit "$(git rev-parse HEAD)" \
   --hardware "ESP32-S3 N16R8" \
+  --board-revision "<board-rev>" \
   --cart-id CRT-SOAK-01 \
   --hotel-id 1 \
   --broker-host staging-broker.example \
   --power-mode auto \
+  --attached-hardware "VL53L0X x2, MPU6050, MAX17048, ILI9341" \
+  --environment "22C indoor bench" \
   --target-hours 24
 
-# Option B: analyze an existing raw or captured log file
-python firmware/tools/soak_test.py analyze --input soak-artifacts/run-001/soak.log \
+# Option B: pipe ESP-IDF monitor output (pass --physical-hardware explicitly)
+idf.py -C firmware -p COMx monitor | python firmware/tools/soak_test.py capture --input - \
+  --physical-hardware \
+  --output-dir firmware/test-artifacts/run-001 \
+  --firmware-version 0.15.3 \
+  --hardware "ESP32-S3 N16R8" \
+  --board-revision "<board-rev>" \
+  --cart-id CRT-SOAK-01 \
+  --hotel-id 1 \
+  --broker-host staging-broker.example \
+  --power-mode auto \
+  --attached-hardware "VL53L0X x2, MPU6050, MAX17048, ILI9341" \
+  --environment "22C indoor bench" \
+  --target-hours 24
+
+# Option C: analyze an existing raw or captured log file
+python firmware/tools/soak_test.py analyze --input firmware/test-artifacts/run-001/soak.log \
   --target-hours 24 \
-  --json-out soak-artifacts/run-001/summary.json \
-  --md-out soak-artifacts/run-001/summary.md
+  --strict \
+  --json-out firmware/test-artifacts/run-001/summary.json \
+  --md-out firmware/test-artifacts/run-001/summary.md
+
+# Release-gate verification before closing issue #48 (also run in CI when artifacts exist)
+python firmware/tools/soak_test.py verify-artifacts firmware/test-artifacts/run-001 --min-hours 24
 ```
 
 During the 24–72 h run, execute this controlled interruption schedule and note UTC timestamps in `soak-artifacts/run-001/metadata.json` (`--notes`):
@@ -265,12 +289,12 @@ During the 24–72 h run, execute this controlled interruption schedule and note
 | Check | Pass | Fail | Inconclusive |
 |---|---|---|---|
 | `no_unexpected_resets` | 1 boot, no fault reset reason, no uptime regression, no crash/WDT markers | >1 boot, any fault reset (`CRASH`, `*WATCHDOG`, `BROWNOUT`), uptime regression, or crash marker | Empty log |
-| `heap_stability` | Net internal RAM drop ≤ 16 KB and slope ≥ -0.5 KB/h (over ≥ 0.5 h) | Drop > 16 KB or sustained negative slope < -0.5 KB/h | < 2 heartbeat samples |
-| `mqtt_recovery` | ≥ 1 controlled disconnect observed, ended `CONNECTED`, `dropped_oldest == 0` | Still disconnected at end, never reconnected, or any `dropped_oldest > 0` | No disconnect injected/observed |
+| `heap_stability` | Free RAM drop ≤ 16 KB (slope ≥ -0.5 KB/h), min free RAM drop ≤ 16 KB, largest contiguous block drop ≤ 16 KB, PSRAM drop ≤ 32 KB (slope ≥ -1.0 KB/h) | Any threshold exceeded (slopes checked over ≥ 0.5 h) | < 2 heartbeat samples |
+| `mqtt_recovery` | ≥ 1 broker disconnect (Wi-Fi intact) AND ≥ 1 Wi-Fi/AP outage observed, ended `CONNECTED`, `dropped_oldest == 0` | Still disconnected at end, never reconnected, or any `dropped_oldest > 0` | Missing either broker outage or Wi-Fi outage |
 | `status_continuity` | Every reconnect sent a hello (`fw`, `up`), valid JSON, non-negative `ago`, no uptime regression | Invalid JSON, missing hello after reconnect, negative `ago`, or uptime regression | No MQTT TX/connect events |
 | `duration_target` | Observed uptime span ≥ target hours (24 h minimum, 72 h recommended) | — | Observed uptime span < target hours |
 
-A run is marked **PASS** only when every check passes. Short runs (< 24 h) or runs without injected outages are reported as **INCONCLUSIVE**, never as a pass.
+A run is marked **PASS** only when every check passes. Short runs (< 24 h) or runs missing either outage type are reported as **INCONCLUSIVE**, never as a pass. Host simulation (`simulate`) is never accepted as hardware evidence by `verify-artifacts`.
 
 ### Host simulation & defects found
 
