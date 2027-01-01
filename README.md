@@ -170,7 +170,7 @@ Since firmware v0.15 the cart detects its floor itself (BLE beacons) and sends
 |---|---|---|---|
 | GET | `/health` | Public | Health check |
 | POST | `/admin/login` | Public | Admin JWT login |
-| POST | `/bellboy-head/register` | Public | Register bellboy head |
+| POST | `/bellboy-head/register` | ADMIN | Register bellboy head |
 | POST | `/bellboy-head/login` | Public | Bellboy head JWT login |
 | GET | `/packcheck/configuration` | Public | Hotel configuration |
 | POST | `/packcheck/carts` | ADMIN | Register a cart |

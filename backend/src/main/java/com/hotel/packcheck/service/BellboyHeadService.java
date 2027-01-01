@@ -1,11 +1,13 @@
 package com.hotel.packcheck.service;
 
-import com.hotel.packcheck.dto.BellboyHeadRegistrationRequest;
 import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.exception.BellboyHeadAlreadyExistsException;
 import com.hotel.packcheck.repository.BellboyHeadRepository;
 import com.hotel.packcheck.repository.HotelRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,11 +34,16 @@ public class BellboyHeadService {
     }
 
     @Transactional
-    public BellboyHeadRegistrationResponse register(
-            BellboyHeadRegistrationRequest request) {
+    public BellboyHeadRegistrationResponse register(Long hotelId) {
+
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException(
+                    "Hotel must not be null."
+            );
+        }
 
         Hotel hotel = hotelRepository
-                .findByHotelName(request.getHotelName())
+                .findById(hotelId)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Hotel not found."
@@ -50,7 +57,7 @@ public class BellboyHeadService {
                 .findByHotelHotelId(hotel.getHotelId())
                 .isPresent()) {
 
-            throw new IllegalArgumentException(
+            throw new BellboyHeadAlreadyExistsException(
                     "Bellboy Head account already exists for this hotel."
             );
         }
@@ -66,14 +73,34 @@ public class BellboyHeadService {
         );
         bellboyHead.setHotel(hotel);
 
-        BellboyHead saved =
-                bellboyHeadRepository.save(bellboyHead);
+        BellboyHead saved;
+        try {
+            saved = bellboyHeadRepository.saveAndFlush(bellboyHead);
+        } catch (DataIntegrityViolationException exception) {
+            if (isHotelUniquenessViolation(exception)) {
+                throw new BellboyHeadAlreadyExistsException(
+                        "Bellboy Head account already exists for this hotel.",
+                        exception
+                );
+            }
+            throw exception;
+        }
 
         return new BellboyHeadRegistrationResponse(
                 saved.getBellboyHeadId(),
                 loginId,
                 rawPassword
         );
+    }
+
+    private static boolean isHotelUniquenessViolation(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException constraint
+                    && "uk_bellboy_head_hotel".equals(constraint.getConstraintName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String generateLoginId() {
