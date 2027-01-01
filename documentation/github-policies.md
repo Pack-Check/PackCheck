@@ -7,11 +7,9 @@ These policies apply to this repository only.
 
 Keep the repository's **Issues** feature enabled. Bug reports, feature
 requests, and security reports should be filed from the **Issues** tab using
-the matching template. Since this repository is private, issues are visible to
-repository collaborators, not necessarily only code owners. GitHub does not
-provide issue-specific access controls; limit repository access to the intended
-code owners. Never include credentials, personal information, or live customer
-data in an issue.
+the matching template. This repository is public, so issues and their contents
+are publicly visible. Never include credentials, personal information, or live
+customer data in an issue.
 
 ## Pull request and review policy
 
@@ -19,17 +17,13 @@ Apply these rules to the `main` branch:
 
 - Changes must be proposed through a pull request; do not push directly to
   `main`.
-- Only designated code owners should be granted repository access and
-  participate in its pull requests.
-- At least one designated reviewer other than the PR author must approve the
-  latest commit before merging.
-- If a PR is merged without the required approval, add the `bypassowners` tag
-  (GitHub PR label) and document the reason for bypassing approval in the PR
+- Limit repository write access to maintainers and designated code owners.
+- Designated reviewers are requested automatically on pull requests.
+- At least one designated code owner other than the PR author must approve
   before merging.
-- Get human approval before merging. A comment or "Changes requested" review
-  is not an approval.
-- Re-review after substantial changes and resolve review conversations before
-  merging.
+- Approval of the latest push is required; new commits dismiss stale approvals.
+- Resolve all review conversations before merging, and re-review substantial
+  changes.
 
 ## Automatic review requests
 
@@ -37,14 +31,13 @@ The `Request pull request reviews` GitHub Actions workflow requests the three
 designated human reviewers when a pull request is opened or reopened, except
 the PR author because GitHub does not allow authors to review their own
 pull requests. It requests Copilot code review for non-draft PRs and when a
-draft is marked ready for review.
+draft is marked ready for review. The repository is public.
 
-The workflow uses `pull_request_target` so it can request reviews in a private
-repository without running the fork's code. It does not check out or execute
-pull request code, and avoids duplicate requests to reviewers who have already
-been requested or reviewed. Each human reviewer needs write access to this
-repository. The workflow uses the `pull-requests: write` permission to request
-reviews.
+The workflow uses `pull_request_target` to request reviews without running
+pull-request code. It does not check out or execute that code, and avoids
+duplicate requests to reviewers who have already been requested or reviewed.
+Each human reviewer needs write access to this repository. The workflow uses
+the `pull-requests: write` permission to request reviews.
 
 Copilot review is best-effort: if GitHub Copilot code review is unavailable or
 disabled, the workflow reports a warning and continues. Copilot review is
@@ -56,28 +49,34 @@ Findings are advisory and should be confirmed by the code owners.
 
 ## Merge protection and CI
 
-The review-request workflow only requests reviews; it does not verify that the
-required approval has arrived or block a merge. Before merging, confirm that at
-least one designated reviewer other than the PR author has approved the latest
-commit. Do not merge early.
+The active [main branch ruleset](https://github.com/Pack-Check/PackCheck/rules/26303855)
+requires one approving review, a code owner review, approval of the latest
+push, and resolution of review conversations. Stale approvals are dismissed
+when new commits are pushed. No bypass actors are configured.
 
-The review-request workflow runs when a PR is opened, independently of CI. The
-frontend, backend, and firmware jobs run without waiting for approval. The
-`All CI checks` job verifies that at least one designated reviewer other than
-the PR author has approved the latest commit, and fails while approval is
-pending or any CI job has failed. Approval changes and new commits trigger a
-fresh check; pushes to `main` and manual CI runs do not require a PR approval
-gate.
+CI validates test locations and runs the checks for components changed by the
+pull request. GitHub may hold a workflow run for maintainer approval before it
+executes; while pending, it has no pass/fail result. A maintainer must approve
+such a run before its tests can complete. The ruleset does not list the normal
+CI workflow jobs as required status checks; its code-quality and code-scanning
+rules are configured separately.
 
-The `All CI checks` job completes only after all three CI jobs have succeeded.
-**Do not merge unless `All CI checks` has succeeded. CI success is mandatory
-and cannot be bypassed**, even when an approval bypass is documented with the
-`bypassowners` label. If approvals are bypassed, document the reason and apply
-that label; if CI has not succeeded, wait rather than merge.
+Reviewer approval and the other ruleset requirements are enforced. Workflow
+results are not listed as required status checks in the current ruleset.
 
-GitHub does not enforce workflow results as a merge requirement for this
-private repository on its current plan, so CI success and the approval-bypass
-label/reason are manual merge requirements.
+## Test placement and execution
+
+Automated tests must live under their component's approved test path:
+
+- Frontend: `frontend/src/test/`; use `.test.*` or `.spec.*` filenames.
+- Backend: `backend/src/test/java/`; use Maven test class naming conventions.
+- Firmware: `firmware/test/`; host C++ tests belong in `host/`, and Python
+  tests use `test*.py` filenames. Nested test directories are supported.
+
+Do not add tests outside these paths or use `__tests__` directories. CI fails
+when a tracked test directory or conventionally named test source is outside
+its component's approved path. When a component changes, CI runs its complete
+test suite; firmware CI recursively runs its host C++ and Python tests.
 
 Use the issue templates for consistent reports. See
 [the security policy](../SECURITY.md).
