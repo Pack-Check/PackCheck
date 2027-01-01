@@ -1717,9 +1717,13 @@ function ManagerAdministrationPage({
     setIsSubmitting(true);
     
     try {
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/bellboy-head/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { "Authorization": `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ hotelName })
       });
 

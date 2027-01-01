@@ -236,11 +236,20 @@ public class SecurityConfig {
                                 "/admin/login",
                                 "/health","/ws/**","/test/firebase/**",
                                 "/packcheck/configuration",
-                                "/bellboy-head/register",
                                 "/bellboy-head/login",
                                 "/oauth2/**",
                                 "/login/**"
                         ).permitAll()
+
+
+                        // -------------------------------------------------
+                        // ADMIN-ONLY BELLBOY HEAD REGISTRATION
+                        // -------------------------------------------------
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/bellboy-head/register"
+                        ).hasRole("ADMIN")
 
 
                         // -------------------------------------------------
@@ -345,6 +354,16 @@ public class SecurityConfig {
                                                         .startsWith(
                                                                 "/packcheck/"
                                                         )
+                                                        || request
+                                                                .getRequestURI()
+                                                                .equals(
+                                                                        "/bellboy-head/register"
+                                                                )
+                                                        || request
+                                                                .getRequestURI()
+                                                                .equals(
+                                                                        "/bellboy-head"
+                                                                )
                                 )
                 )
 

@@ -1,6 +1,5 @@
 package com.hotel.packcheck.service;
 
-import com.hotel.packcheck.dto.BellboyHeadRegistrationRequest;
 import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
@@ -32,11 +31,16 @@ public class BellboyHeadService {
     }
 
     @Transactional
-    public BellboyHeadRegistrationResponse register(
-            BellboyHeadRegistrationRequest request) {
+    public BellboyHeadRegistrationResponse register(Long hotelId) {
+
+        if (hotelId == null || hotelId <= 0) {
+            throw new IllegalArgumentException(
+                    "Hotel must not be null."
+            );
+        }
 
         Hotel hotel = hotelRepository
-                .findByHotelName(request.getHotelName())
+                .findById(hotelId)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Hotel not found."

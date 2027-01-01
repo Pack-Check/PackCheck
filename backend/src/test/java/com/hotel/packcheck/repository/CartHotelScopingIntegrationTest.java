@@ -5,7 +5,6 @@ import com.hotel.packcheck.dto.AdminLoginRequest;
 import com.hotel.packcheck.dto.AdminLoginResponse;
 import com.hotel.packcheck.dto.BellboyHeadLoginRequest;
 import com.hotel.packcheck.dto.BellboyHeadLoginResponse;
-import com.hotel.packcheck.dto.BellboyHeadRegistrationRequest;
 import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.dto.CartResponse;
 import com.hotel.packcheck.dto.HotelConfigurationRequest;
@@ -129,9 +128,8 @@ class CartHotelScopingIntegrationTest {
         AdminLoginResponse adminResp = adminAuthenticationService.login(adminLogin);
         assertEquals(configured.getHotelId(), adminResp.getHotelId());
 
-        BellboyHeadRegistrationRequest bbhReq = new BellboyHeadRegistrationRequest();
-        bbhReq.setHotelName("Namespace Palace");
-        BellboyHeadRegistrationResponse bbhReg = bellboyHeadService.register(bbhReq);
+        BellboyHeadRegistrationResponse bbhReg =
+                bellboyHeadService.register(configured.getHotelId());
 
         BellboyHeadLoginRequest bbhLogin = new BellboyHeadLoginRequest();
         bbhLogin.setLoginId(bbhReg.getLoginId());
