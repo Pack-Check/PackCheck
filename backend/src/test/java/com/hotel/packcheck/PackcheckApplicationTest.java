@@ -24,7 +24,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 		"JWT_SECRET=PackCheckTestSecretKeyMustBeAtLeast32BytesLong",
 		"JWT_EXPIRATION=86400000"
 })
-class PackcheckApplicationTests {
+class PackcheckApplicationTest {
 
 	@MockitoBean
 	FirebaseApp firebaseApp;
