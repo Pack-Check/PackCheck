@@ -8,6 +8,7 @@ APPROVED_PATHS = (
     "backend/src/test/java/",
     "firmware/test/",
 )
+MAVEN_TEST_RESOURCES_PATH = "backend/src/test/resources/"
 TEST_DIRECTORIES = {"test", "tests", "__tests__"}
 SOURCE_EXTENSIONS = (
     "cc", "cpp", "cxx", "go", "java", "js", "jsx", "mjs", "cjs",
@@ -15,7 +16,7 @@ SOURCE_EXTENSIONS = (
 )
 EXTENSIONS = "|".join(SOURCE_EXTENSIONS)
 TEST_FILE_PATTERNS = (
-    re.compile(r"\.(?:test|spec)\.[^.]+$", re.IGNORECASE),
+    re.compile(rf"\.(?:test|spec)\.(?:{EXTENSIONS})$", re.IGNORECASE),
     re.compile(
         rf"(?:^|/)test[^/]*\.(?:{EXTENSIONS}|py)$",
         re.IGNORECASE,
@@ -27,6 +28,9 @@ TEST_FILE_PATTERNS = (
 
 
 def is_test_file(path):
+    if path.startswith(MAVEN_TEST_RESOURCES_PATH):
+        return any(pattern.search(path) for pattern in TEST_FILE_PATTERNS)
+
     parts = path.split("/")
     return (
         any(part.lower() in TEST_DIRECTORIES for part in parts)

@@ -69,7 +69,9 @@ results are not listed as required status checks in the current ruleset.
 Automated tests must live under their component's approved test path:
 
 - Frontend: `frontend/src/test/`; use `.test.*` or `.spec.*` filenames.
-- Backend: `backend/src/test/java/`; use Maven test class naming conventions.
+- Backend Java tests: `backend/src/test/java/`; use Maven test class naming
+  conventions. Fixtures and other non-executable resources may live under
+  `backend/src/test/resources/`.
 - Firmware: `firmware/test/`; host C++ tests belong in `host/` and use
   `test_*.cpp` filenames; Python tests use `test*.py` filenames. Nested test
   directories are supported.
