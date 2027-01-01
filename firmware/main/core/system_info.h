@@ -22,5 +22,6 @@ bool last_reset_was_fault();
 size_t free_internal_ram();
 size_t free_psram();
 size_t min_free_internal_ram();   // lowest value since boot
+size_t largest_free_internal_ram(); // largest contiguous block (fragmentation check)
 
 } // namespace system_info

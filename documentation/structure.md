@@ -101,7 +101,7 @@ backend/
 │   │       └── application.yaml                     ← DB, MQTT, JWT, Firebase, CORS config
 │   │
 │   └── test/java/com/hotel/packcheck/
-│       └── PackcheckApplicationTests.java
+│       └── PackcheckApplicationTest.java
 │
 ├── Dockerfile                                       ← Docker image definition
 ├── mvnw / mvnw.cmd                                  ← Maven wrapper scripts

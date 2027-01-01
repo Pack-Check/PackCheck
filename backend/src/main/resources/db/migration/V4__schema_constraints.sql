@@ -1,4 +1,4 @@
--- V3: Flyway owns the database schema from this version on.
+-- V4: Flyway owns the database schema from this version on.
 -- Hibernate only checks the schema at startup (spring.jpa.hibernate.ddl-auto: validate).
 --
 -- Part 1 creates every table on an empty database.
@@ -80,7 +80,7 @@ BEGIN
     WHERE number_of_floors <= 0;
 
     IF problems IS NOT NULL THEN
-        RAISE EXCEPTION 'V3: hotels with zero or negative number_of_floors, fix them first: %', problems;
+        RAISE EXCEPTION 'V4: hotels with zero or negative number_of_floors, fix them first: %', problems;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
@@ -97,7 +97,7 @@ BEGIN
           HAVING COUNT(*) > 1) duplicates;
 
     IF problems IS NOT NULL THEN
-        RAISE EXCEPTION 'V3: hotels with more than one bell desk account, delete the extras first: %', problems;
+        RAISE EXCEPTION 'V4: hotels with more than one bell desk account, delete the extras first: %', problems;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
@@ -124,13 +124,13 @@ BEGIN
           HAVING COUNT(*) > 1) duplicates;
 
     IF problems IS NOT NULL THEN
-        RAISE EXCEPTION 'V3: cart IDs registered more than once, keep one row per cart ID first: %', problems;
+        RAISE EXCEPTION 'V4: cart IDs registered more than once, keep one row per cart ID first: %', problems;
     END IF;
 
     SELECT MAX(LENGTH(cart_id)) INTO longest FROM carts;
 
     IF longest IS NOT NULL AND longest > 64 THEN
-        RAISE EXCEPTION 'V3: a cart ID is % characters long, the limit is 64', longest;
+        RAISE EXCEPTION 'V4: a cart ID is % characters long, the limit is 64', longest;
     END IF;
 
     ALTER TABLE carts ALTER COLUMN cart_id TYPE VARCHAR(64);
@@ -151,7 +151,7 @@ BEGIN
     WHERE mode IS NULL OR mode NOT IN ('ACTIVE', 'MAINTENANCE');
 
     IF problems IS NOT NULL THEN
-        RAISE EXCEPTION 'V3: carts with an unknown mode, fix them first: %', problems;
+        RAISE EXCEPTION 'V4: carts with an unknown mode, fix them first: %', problems;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_constraint

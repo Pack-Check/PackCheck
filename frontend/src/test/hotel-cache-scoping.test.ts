@@ -16,7 +16,7 @@ import {
   saveRequests,
   type Cart,
 } from "../lib/mockDb";
-import { reconcileSyncedCarts } from "../lib/cartStatus";
+import { reconcileSyncedCarts, type RegisteredCartRecord } from "../lib/cartStatus";
 
 const ROOT = path.resolve(__dirname, "../../");
 const readSrc = (...parts: string[]) =>
@@ -305,7 +305,7 @@ describe("Issue #31 — Hotel-scoped operational caching", () => {
       },
     ];
 
-    const hotelBRegistered = [
+    const hotelBRegistered: RegisteredCartRecord[] = [
       { cartId: "CRT-01", mode: "ACTIVE" },
       { cartId: "CRT-02", mode: "ACTIVE" },
     ];

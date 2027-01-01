@@ -1,13 +1,13 @@
 # PackCheck MQTT contract (firmware v0.15)
 
-Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md).
+Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md). Per-cart identities, broker ACLs, rotation, and revocation: [mqtt-security.md](./mqtt-security.md).
 
 Broker: EMQX Cloud Serverless (TLS, port 8883). One login per cart for production.
 Cart ID example: `CRT012026`. All topics: `packcheck/v1/cart/<cartId>/...`
 
 Cart IDs are unique across all hotels. The hotel is not in the topic: the backend looks it up from the registered cart.
 
-> **Do not set a Hotel ID on a cart.** Firmware built from `main` still asks for one in `provision`; a cart that has one uses `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`, which the backend does not listen to. The question is removed in a separate firmware change.
+> **Do not set a Hotel ID on a cart.** Firmware built from `main` needs one to connect and then uses `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`, which the backend does not listen to. Keep carts on 0.15.4 until a separate firmware change removes the Hotel ID.
 
 ## Topics
 
@@ -86,4 +86,4 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - [ ] Nearest-cart selection: online && IDLE && fault NONE && EMPTY && battery OK && not updating, nearest `floor`
 - [ ] Frontend: `motion` is a snapshot from the last message, not live
 - [ ] OTA only from a team/admin account; never expose the `ota` topic to hotel staff accounts
-- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only status/online/ota-state, subscribe only task/mode/ota); remove any shared test login
+- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); every cart and backend instance uses independently provisioned credentials in all environments; remove any shared test login

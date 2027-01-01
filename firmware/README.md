@@ -10,6 +10,11 @@ Build, flash and watch the log (in the ESP-IDF Terminal):
 Close the monitor with Ctrl+]. After editing sdkconfig.defaults or
 partitions.csv run `idf.py fullclean` first.
 
+The checked-in configuration is for prototype development, not hotel deployment:
+it does not enable hardware Secure Boot, flash encryption, or NVS encryption.
+Production devices must meet the security gate in
+[documentation/firmware.md](../documentation/firmware.md).
+
 Layout:
 
     main/board     pin map (board_pins.h is the only file with GPIO numbers)
@@ -36,7 +41,7 @@ and answer: hotel ID, cart ID, broker host, broker port (8883), MQTT username,
 MQTT password. Enter keeps the current value, Ctrl+C cancels.
 `show` prints the settings (password hidden), `clear` erases them.
 Stored in flash; survives firmware and OTA updates. (Carts upgraded over OTA without
-a stored hotel ID temporarily use legacy `packcheck/v1/cart/<id>/...` topics until provisioned.)
+a stored hotel ID or matching per-cart credentials fail closed and cannot connect until provisioned.)
 
 ## MQTT messages (backend contract)
 

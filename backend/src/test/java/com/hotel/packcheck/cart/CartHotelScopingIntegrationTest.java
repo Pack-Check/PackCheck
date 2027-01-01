@@ -1,11 +1,12 @@
 package com.hotel.packcheck.cart;
 
 import com.google.firebase.FirebaseApp;
+import com.hotel.packcheck.account.domain.BellboyHead;
+import com.hotel.packcheck.account.domain.BellboyHeadRepository;
 import com.hotel.packcheck.auth.dto.AdminLoginRequest;
 import com.hotel.packcheck.auth.dto.AdminLoginResponse;
 import com.hotel.packcheck.auth.dto.BellboyHeadLoginRequest;
 import com.hotel.packcheck.auth.dto.BellboyHeadLoginResponse;
-import com.hotel.packcheck.account.dto.BellboyHeadRegistrationRequest;
 import com.hotel.packcheck.account.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.cart.dto.CartResponse;
 import com.hotel.packcheck.hotel.dto.HotelConfigurationRequest;
@@ -46,8 +47,8 @@ import com.hotel.packcheck.hotel.domain.HotelRepository;
         "FIREBASE_DATABASE_URL=https://test.firebaseio.com",
         "FIREBASE_CREDENTIALS_PATH=test-service-account.json",
         "MQTT_BROKER=localhost",
-        "MQTT_USERNAME=test",
-        "MQTT_PASSWORD=test",
+        "MQTT_USERNAME=packcheck-backend-test",
+        "MQTT_PASSWORD=dedicated-test-password",
         "JWT_SECRET=PackCheckTestSecretKeyMustBeAtLeast32BytesLong",
         "JWT_EXPIRATION=86400000"
 })
@@ -79,6 +80,9 @@ class CartHotelScopingIntegrationTest {
 
     @Autowired
     private BellboyHeadService bellboyHeadService;
+
+    @Autowired
+    private BellboyHeadRepository bellboyHeadRepository;
 
     @Autowired
     private BellboyHeadAuthenticationService bellboyHeadAuthenticationService;
@@ -146,9 +150,8 @@ class CartHotelScopingIntegrationTest {
         AdminLoginResponse adminResp = adminAuthenticationService.login(adminLogin);
         assertEquals(configured.getHotelId(), adminResp.getHotelId());
 
-        BellboyHeadRegistrationRequest bbhReq = new BellboyHeadRegistrationRequest();
-        bbhReq.setHotelName("Namespace Palace");
-        BellboyHeadRegistrationResponse bbhReg = bellboyHeadService.register(bbhReq);
+        BellboyHeadRegistrationResponse bbhReg =
+                bellboyHeadService.register(configured.getHotelId());
 
         BellboyHeadLoginRequest bbhLogin = new BellboyHeadLoginRequest();
         bbhLogin.setLoginId(bbhReg.getLoginId());
@@ -179,6 +182,25 @@ class CartHotelScopingIntegrationTest {
         sameIdOtherHotel.setHotel(hotelB);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> cartRepository.saveAndFlush(sameIdOtherHotel));
+    }
+
+    @Test
+    void databaseEnforcesOneBellboyHeadPerHotel() {
+        Hotel hotel = saveHotel("Single Bellboy Head Hotel");
+
+        BellboyHead first = new BellboyHead();
+        first.setLoginId("BBH-FIRST1");
+        first.setPassword("hashed");
+        first.setHotel(hotel);
+        bellboyHeadRepository.saveAndFlush(first);
+
+        BellboyHead duplicate = new BellboyHead();
+        duplicate.setLoginId("BBH-SECOND1");
+        duplicate.setPassword("hashed");
+        duplicate.setHotel(hotel);
+
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> bellboyHeadRepository.saveAndFlush(duplicate));
     }
 
     private Hotel saveHotel(String name) {

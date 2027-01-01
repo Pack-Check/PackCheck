@@ -66,9 +66,10 @@ CONFIG_BT_NIMBLE_EXT_ADV=n
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 
 # ---- OTA: only images signed with the team key are accepted (Step 11) ----
-# Software check (no eFuses burnt): an OTA image without a valid signature
-# from keys/packcheck_signing_key.pem is refused. Hardware Secure Boot and
-# flash encryption come with the production PCB.
+# Prototype profile: software OTA signature checks are enabled, but hardware
+# Secure Boot, flash encryption, and NVS encryption are not. Production builds
+# must use the security profile and irreversible provisioning process documented
+# in documentation/firmware.md; do not burn security eFuses on prototype boards.
 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
