@@ -3,19 +3,23 @@ package com.hotel.packcheck.service;
 import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.exception.BellboyHeadAlreadyExistsException;
 import com.hotel.packcheck.repository.BellboyHeadRepository;
 import com.hotel.packcheck.repository.HotelRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,7 +54,7 @@ class BellboyHeadServiceTest {
         when(bellboyHeadRepository.findByHotelHotelId(1L)).thenReturn(Optional.empty());
         when(bellboyHeadRepository.findByLoginId(anyString())).thenReturn(Optional.empty());
         when(passwordEncoder.encode(anyString())).thenReturn("encoded-password");
-        when(bellboyHeadRepository.save(any(BellboyHead.class))).thenAnswer(invocation -> {
+        when(bellboyHeadRepository.saveAndFlush(any(BellboyHead.class))).thenAnswer(invocation -> {
             BellboyHead saved = invocation.getArgument(0);
             saved.setBellboyHeadId(42L);
             return saved;
@@ -64,7 +68,7 @@ class BellboyHeadServiceTest {
         assertNotNull(response.getPassword());
 
         ArgumentCaptor<BellboyHead> captor = ArgumentCaptor.forClass(BellboyHead.class);
-        verify(bellboyHeadRepository).save(captor.capture());
+        verify(bellboyHeadRepository).saveAndFlush(captor.capture());
         assertEquals(hotel, captor.getValue().getHotel());
         assertEquals("encoded-password", captor.getValue().getPassword());
         assertEquals(response.getLoginId(), captor.getValue().getLoginId());
@@ -100,7 +104,7 @@ class BellboyHeadServiceTest {
                 () -> service.register(99L)
         );
         assertEquals("Hotel not found.", ex.getMessage());
-        verify(bellboyHeadRepository, never()).save(any());
+        verify(bellboyHeadRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -116,12 +120,46 @@ class BellboyHeadServiceTest {
         when(bellboyHeadRepository.findByHotelHotelId(1L))
                 .thenReturn(Optional.of(new BellboyHead()));
 
-        IllegalArgumentException ex = assertThrows(
-                IllegalArgumentException.class,
+        BellboyHeadAlreadyExistsException ex = assertThrows(
+                BellboyHeadAlreadyExistsException.class,
                 () -> service.register(1L)
         );
         assertEquals("Bellboy Head account already exists for this hotel.", ex.getMessage());
-        verify(bellboyHeadRepository, never()).save(any());
+        verify(bellboyHeadRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void rejectsDatabaseUniquenessRaceAsAlreadyRegistered() {
+        BellboyHeadService service = new BellboyHeadService(
+                bellboyHeadRepository,
+                hotelRepository,
+                passwordEncoder
+        );
+        when(hotelRepository.findById(1L)).thenReturn(Optional.of(hotel(1L, "Grand Hotel")));
+        when(bellboyHeadRepository.findByHotelHotelId(1L)).thenReturn(Optional.empty());
+        when(bellboyHeadRepository.findByLoginId(anyString())).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("encoded-password");
+        ConstraintViolationException constraintViolation =
+                new ConstraintViolationException(
+                        "duplicate hotel Bellboy Head",
+                        null,
+                        "uk_bellboy_head_hotel"
+                );
+        DataIntegrityViolationException integrityViolation =
+                new DataIntegrityViolationException(
+                        "unique constraint violated",
+                        constraintViolation
+                );
+        when(bellboyHeadRepository.saveAndFlush(any(BellboyHead.class)))
+                .thenThrow(integrityViolation);
+
+        BellboyHeadAlreadyExistsException exception = assertThrows(
+                BellboyHeadAlreadyExistsException.class,
+                () -> service.register(1L)
+        );
+
+        assertEquals("Bellboy Head account already exists for this hotel.", exception.getMessage());
+        assertSame(integrityViolation, exception.getCause());
     }
 
     private static Hotel hotel(Long id, String name) {

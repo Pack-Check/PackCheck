@@ -5,6 +5,7 @@ import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.Admin;
 import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.exception.BellboyHeadAlreadyExistsException;
 import com.hotel.packcheck.service.BellboyHeadAuthenticationService;
 import com.hotel.packcheck.service.BellboyHeadService;
 import org.junit.jupiter.api.Test;
@@ -154,6 +155,24 @@ class BellboyHeadRegistrationSecurityTest {
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(bellboyHeadService);
+    }
+
+    @Test
+    void duplicateRegistrationReturnsConflict() throws Exception {
+        Admin admin = admin("admin@grand.test", hotel(1L, "Grand Hotel"));
+        when(adminUserDetailsService.loadUserByUsername("admin@grand.test"))
+                .thenReturn(new AdminUserDetails(admin));
+        when(bellboyHeadService.register(1L))
+                .thenThrow(new BellboyHeadAlreadyExistsException(
+                        "Bellboy Head account already exists for this hotel."
+                ));
+
+        String token = jwtUtility.generateToken("admin@grand.test");
+
+        mockMvc.perform(post("/bellboy-head/register")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isConflict());
     }
 
     private static Hotel hotel(Long id, String name) {

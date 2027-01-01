@@ -9,9 +9,13 @@ import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.dto.CartResponse;
 import com.hotel.packcheck.dto.HotelConfigurationRequest;
 import com.hotel.packcheck.dto.HotelConfigurationResponse;
+import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
 import com.hotel.packcheck.enums.CartMode;
 import com.hotel.packcheck.mqtt.MqttService;
+import com.hotel.packcheck.repository.BellboyHeadRepository;
+import com.hotel.packcheck.repository.CartRepository;
+import com.hotel.packcheck.repository.HotelRepository;
 import com.hotel.packcheck.service.AdminAuthenticationService;
 import com.hotel.packcheck.service.BellboyHeadAuthenticationService;
 import com.hotel.packcheck.service.BellboyHeadService;
@@ -71,6 +75,9 @@ class CartHotelScopingIntegrationTest {
 
     @Autowired
     private BellboyHeadService bellboyHeadService;
+
+    @Autowired
+    private BellboyHeadRepository bellboyHeadRepository;
 
     @Autowired
     private BellboyHeadAuthenticationService bellboyHeadAuthenticationService;
@@ -164,6 +171,25 @@ class CartHotelScopingIntegrationTest {
         duplicateInHotelA.setHotel(hotelA);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
                 () -> cartRepository.saveAndFlush(duplicateInHotelA));
+    }
+
+    @Test
+    void databaseEnforcesOneBellboyHeadPerHotel() {
+        Hotel hotel = saveHotel("Single Bellboy Head Hotel");
+
+        BellboyHead first = new BellboyHead();
+        first.setLoginId("BBH-FIRST1");
+        first.setPassword("hashed");
+        first.setHotel(hotel);
+        bellboyHeadRepository.saveAndFlush(first);
+
+        BellboyHead duplicate = new BellboyHead();
+        duplicate.setLoginId("BBH-SECOND1");
+        duplicate.setPassword("hashed");
+        duplicate.setHotel(hotel);
+
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> bellboyHeadRepository.saveAndFlush(duplicate));
     }
 
     private Hotel saveHotel(String name) {

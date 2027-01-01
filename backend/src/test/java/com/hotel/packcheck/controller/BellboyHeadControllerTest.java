@@ -5,6 +5,7 @@ import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.Admin;
 import com.hotel.packcheck.entity.BellboyHead;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.exception.BellboyHeadAlreadyExistsException;
 import com.hotel.packcheck.security.AdminUserDetails;
 import com.hotel.packcheck.security.BellboyHeadUserDetails;
 import com.hotel.packcheck.service.BellboyHeadAuthenticationService;
@@ -129,6 +130,23 @@ class BellboyHeadControllerTest {
 
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
         verifyNoInteractions(bellboyHeadService);
+    }
+
+    @Test
+    void returnsConflictWhenHotelAlreadyHasBellboyHead() {
+        BellboyHeadController controller = new BellboyHeadController(
+                bellboyHeadAuthenticationService,
+                bellboyHeadService
+        );
+        when(bellboyHeadService.register(1L))
+                .thenThrow(new BellboyHeadAlreadyExistsException(
+                        "Bellboy Head account already exists for this hotel."
+                ));
+
+        ResponseEntity<BellboyHeadRegistrationResponse> response =
+                controller.register(adminAuth(1L, "Grand Hotel"), null);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
     }
 
     private static Authentication adminAuth(long hotelId, String hotelName) {

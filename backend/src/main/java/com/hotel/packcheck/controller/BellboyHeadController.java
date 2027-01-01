@@ -7,6 +7,7 @@ import com.hotel.packcheck.dto.BellboyHeadRegistrationRequest;
 import com.hotel.packcheck.dto.BellboyHeadRegistrationResponse;
 import com.hotel.packcheck.entity.Admin;
 import com.hotel.packcheck.entity.Hotel;
+import com.hotel.packcheck.exception.BellboyHeadAlreadyExistsException;
 import com.hotel.packcheck.security.AdminUserDetails;
 import com.hotel.packcheck.service.BellboyHeadAuthenticationService;
 import com.hotel.packcheck.service.BellboyHeadService;
@@ -62,8 +63,14 @@ public class BellboyHeadController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        BellboyHeadRegistrationResponse response =
-                bellboyHeadService.register(hotel.getHotelId());
+        BellboyHeadRegistrationResponse response;
+        try {
+            response = bellboyHeadService.register(hotel.getHotelId());
+        } catch (BellboyHeadAlreadyExistsException exception) {
+            return ResponseEntity
+                    .status(HttpStatus.CONFLICT)
+                    .build();
+        }
 
         return ResponseEntity.ok(response);
     }
