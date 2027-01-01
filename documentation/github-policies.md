@@ -70,8 +70,9 @@ Automated tests must live under their component's approved test path:
 
 - Frontend: `frontend/src/test/`; use `.test.*` or `.spec.*` filenames.
 - Backend: `backend/src/test/java/`; use Maven test class naming conventions.
-- Firmware: `firmware/test/`; host C++ tests belong in `host/`, and Python
-  tests use `test*.py` filenames. Nested test directories are supported.
+- Firmware: `firmware/test/`; host C++ tests belong in `host/` and use
+  `test_*.cpp` filenames; Python tests use `test*.py` filenames. Nested test
+  directories are supported.
 
 Do not add tests outside these paths or use `__tests__` directories. CI fails
 when a tracked test directory or conventionally named test source is outside
