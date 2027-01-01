@@ -158,7 +158,6 @@ public class CartService {
         cartRepository.save(cart);
 
         mqttService.publishModeUpdate(
-                hotelId,
                 cart.getCartId(),
                 mode
         );

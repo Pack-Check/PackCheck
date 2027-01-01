@@ -89,7 +89,6 @@ class TaskServiceTest {
         ArgumentCaptor<String> taskIdCaptor = ArgumentCaptor.forClass(String.class);
         InOrder inOrder = inOrder(mqttService, cartRepository);
         inOrder.verify(mqttService).dispatchTaskRequest(
-                ArgumentMatchers.eq(42L),
                 ArgumentMatchers.eq("CRT-10"),
                 ArgumentMatchers.eq(3),
                 ArgumentMatchers.eq("Room 301"),
@@ -118,7 +117,6 @@ class TaskServiceTest {
 
         verify(cartRepository).findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L);
         verify(mqttService).dispatchTaskRequest(
-                42L,
                 "CRT-10",
                 3,
                 "Room 301",
@@ -166,7 +164,6 @@ class TaskServiceTest {
         service.sendTaskRequest(req, hotel);
 
         verify(mqttService).dispatchTaskRequest(
-                42L,
                 "CRT-10",
                 3,
                 "Room 301",
@@ -185,7 +182,6 @@ class TaskServiceTest {
                 .thenReturn(Optional.of(cart));
         doThrow(new TaskRejectedException("Cart CRT-10 rejected the task because it is busy.", "BUSY", "task-1"))
                 .when(mqttService).dispatchTaskRequest(
-                        ArgumentMatchers.eq(42L),
                         ArgumentMatchers.eq("CRT-10"),
                         ArgumentMatchers.eq(3),
                         ArgumentMatchers.eq("Room 301"),
@@ -219,7 +215,6 @@ class TaskServiceTest {
 
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(mqttService, never()).dispatchTaskRequest(
-                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),
@@ -246,7 +241,6 @@ class TaskServiceTest {
 
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(mqttService, never()).dispatchTaskRequest(
-                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),
@@ -274,7 +268,6 @@ class TaskServiceTest {
         assertEquals("Cart not found for this hotel.", ex.getMessage());
         verify(cartRepository).findByCanonicalCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId());
         verify(mqttService, times(0)).dispatchTaskRequest(
-                ArgumentMatchers.anyLong(),
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.anyInt(),
                 ArgumentMatchers.anyString(),

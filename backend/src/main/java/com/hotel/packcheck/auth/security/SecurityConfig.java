@@ -234,7 +234,7 @@ public class SecurityConfig {
 
                         .requestMatchers(
                                 "/admin/login",
-                                "/health","/ws/**","/test/firebase/**",
+                                "/health","/test/firebase/**",
                                 "/packcheck/configuration",
                                 "/bellboy-head/register",
                                 "/bellboy-head/login",

@@ -63,7 +63,6 @@ public class TaskService {
         String taskId = resolveTaskId(request.getTaskId());
 
         mqttService.dispatchTaskRequest(
-                hotelId,
                 cart.getCartId(),
                 request.getRequestedFloor(),
                 request.getRequestedRoom(),

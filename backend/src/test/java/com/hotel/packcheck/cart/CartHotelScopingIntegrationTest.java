@@ -12,6 +12,7 @@ import com.hotel.packcheck.hotel.dto.HotelConfigurationRequest;
 import com.hotel.packcheck.hotel.dto.HotelConfigurationResponse;
 import com.hotel.packcheck.hotel.domain.Hotel;
 import com.hotel.packcheck.cart.domain.CartMode;
+import com.hotel.packcheck.telemetry.mqtt.MqttConnection;
 import com.hotel.packcheck.telemetry.mqtt.MqttService;
 import com.hotel.packcheck.auth.service.AdminAuthenticationService;
 import com.hotel.packcheck.auth.service.BellboyHeadAuthenticationService;
@@ -60,6 +61,9 @@ class CartHotelScopingIntegrationTest {
 
     @MockitoBean
     MqttService mqttService;
+
+    @MockitoBean
+    MqttConnection mqttConnection;
 
     @Autowired
     private HotelRepository hotelRepository;
@@ -111,7 +115,7 @@ class CartHotelScopingIntegrationTest {
         assertEquals(1, bList.size());
 
         cartService.updateCartMode("crt-01", hotelA.getHotelId(), CartMode.MAINTENANCE);
-        verify(mqttService).publishModeUpdate(hotelA.getHotelId(), "CRT-01", CartMode.MAINTENANCE);
+        verify(mqttService).publishModeUpdate("CRT-01", CartMode.MAINTENANCE);
 
         assertEquals(1L, cartService.getCartCounts(hotelA.getHotelId()).getMaintenanceCarts());
         assertEquals(1L, cartService.getCartCounts(hotelB.getHotelId()).getActiveCarts());

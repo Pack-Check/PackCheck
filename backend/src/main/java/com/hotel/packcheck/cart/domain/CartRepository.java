@@ -19,12 +19,6 @@ public interface CartRepository
 
     boolean existsByCanonicalCartId(String canonicalCartId);
 
-    /**
-     * Used only when explicit legacy MQTT topic compatibility is enabled and no hotelId
-     * is present in the topic, so callers can reject ambiguous multi-hotel matches.
-     */
-    List<Cart> findAllByCanonicalCartId(String canonicalCartId);
-
     long countByHotelHotelIdAndMode(
             Long hotelId,
             CartMode mode

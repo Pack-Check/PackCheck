@@ -52,15 +52,9 @@ mqtt:
   port: ${MQTT_PORT:8883}
   username: ${MQTT_USERNAME}
   password: ${MQTT_PASSWORD}
+  # The broker keeps this client's session for 1 h. Every running backend needs its own ID.
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
-  legacy-topics-enabled: ${MQTT_LEGACY_TOPICS_ENABLED:false}
   task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
-
-  topics:
-    status: packcheck/v1/hotel/+/cart/+/status
-    task: packcheck/v1/hotel/+/cart/+/task
-    floor: packcheck/v1/hotel/+/cart/+/floor
-    mode: packcheck/v1/hotel/+/cart/+/mode
 
 jwt:
   secret: ${JWT_SECRET}

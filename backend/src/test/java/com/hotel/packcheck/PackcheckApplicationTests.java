@@ -1,7 +1,7 @@
 package com.hotel.packcheck;
 
 import com.google.firebase.FirebaseApp;
-import com.hotel.packcheck.telemetry.mqtt.MqttService;
+import com.hotel.packcheck.telemetry.mqtt.MqttConnection;
 import com.hotel.packcheck.telemetry.firebase.FirebaseRealtimeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,7 +33,7 @@ class PackcheckApplicationTests {
 	FirebaseRealtimeService firebaseRealtimeService;
 
 	@MockitoBean
-	MqttService mqttService;
+	MqttConnection mqttConnection;
 
 	@Test
 	void contextLoads() {

@@ -30,8 +30,7 @@ backend/
 │   │   ├── java/com/hotel/packcheck/
 │   │   │   ├── config/
 │   │   │   │   ├── FirebaseConfig.java          ← Firebase Admin SDK initialisation
-│   │   │   │   ├── MqttConfig.java              ← MQTT broker properties (@ConfigurationProperties)
-│   │   │   │   └── WebSocketConfig.java         ← STOMP/SockJS WebSocket setup (/ws endpoint)
+│   │   │   │   └── MqttConfig.java              ← MQTT broker properties (@ConfigurationProperties)
 │   │   │   │
 │   │   │   ├── controller/
 │   │   │   │   ├── AdminAuthenticationController.java   ← POST /admin/login
@@ -46,7 +45,6 @@ backend/
 │   │   │   │   ├── AdminLoginRequest/Response.java
 │   │   │   │   ├── BellboyHead{Login,Registration,Delete}*.java
 │   │   │   │   ├── Cart{CountResponse,ModeRequest,RegistrationRequest,Response,StatusMessage}.java
-│   │   │   │   ├── CartWebSocketStatus.java
 │   │   │   │   ├── BssidReading.java
 │   │   │   │   ├── Floor{Request,Response}.java
 │   │   │   │   ├── HotelConfiguration{Request,Response}.java
@@ -66,7 +64,7 @@ backend/
 │   │   │   │
 │   │   │   ├── mqtt/
 │   │   │   │   └── MqttService.java             ← HiveMQ TLS connection, subscriber, publisher
-│   │   │   │                                       Topics: packcheck/v1/hotel/{hotelId}/cart/{id}/{status|task|floor|mode}
+│   │   │   │                                       Topics: packcheck/v1/cart/{cartId}/{status|online|ota/state|task|mode}
 │   │   │   │
 │   │   │   ├── repository/                      ← Spring Data JPA interfaces
 │   │   │   │   ├── AdminRepository.java
@@ -90,7 +88,6 @@ backend/
 │   │   │   │   ├── BellboyHeadService.java
 │   │   │   │   ├── CartFloorStateService.java       ← In-memory last-known-floor tracker
 │   │   │   │   ├── CartService.java
-│   │   │   │   ├── CartWebSocketService.java        ← Broadcasts cart updates over STOMP
 │   │   │   │   ├── FirebaseRealtimeService.java     ← Writes cart state to Firebase RTDB
 │   │   │   │   ├── FloorConfigurationService.java   ← BSSID fingerprint → floor matching
 │   │   │   │   ├── FloorService.java

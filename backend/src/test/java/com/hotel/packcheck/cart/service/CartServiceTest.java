@@ -133,7 +133,7 @@ class CartServiceTest {
         service.updateCartMode("crt-10", 42L, CartMode.MAINTENANCE);
 
         verify(cartRepository).save(cart);
-        verify(mqttService).publishModeUpdate(42L, "CRT-10", CartMode.MAINTENANCE);
+        verify(mqttService).publishModeUpdate("CRT-10", CartMode.MAINTENANCE);
     }
 
     private static Hotel hotel(long id, String name) {
