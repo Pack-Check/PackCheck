@@ -68,18 +68,21 @@ results are not listed as required status checks in the current ruleset.
 
 Automated tests must live under their component's approved test path:
 
-- Frontend: `frontend/src/test/`; use `.test.*` or `.spec.*` filenames.
-- Backend Java tests: `backend/src/test/java/`; use Maven test class naming
-  conventions. Fixtures and other non-executable resources may live under
-  `backend/src/test/resources/`.
-- Firmware: `firmware/test/`; host C++ tests belong in `host/` and use
-  `test_*.cpp` filenames; Python tests use `test*.py` filenames. Nested test
-  directories are supported.
+- Frontend: `frontend/src/test/`; test source files must use `.test.*`
+  filenames.
+- Backend Java: `backend/src/test/java/`; test source files must use
+  `*Test.java` filenames. Fixtures and other non-executable resources may live
+  under `backend/src/test/resources/`.
+- Firmware: `firmware/test/`; Python test sources must use `test_*.py`
+  filenames, and host C++ test sources under `host/` must use `test_*.cpp`.
+  Nested test directories are supported.
 
 Do not add tests outside these paths or use `__tests__` directories. CI fails
-when a tracked test directory or conventionally named test source is outside
-its component's approved path. When a component changes, CI runs its complete
-test suite; firmware CI recursively runs its host C++ and Python tests.
+when tracked test sources are outside their component's approved path or when
+source files inside an approved test path do not follow the component's
+filename convention. Non-source fixtures and configuration files are not
+subject to source filename rules. When a component changes, CI runs its
+complete test suite; firmware CI discovers Python tests from tracked files.
 
 Use the issue templates for consistent reports. See
 [the security policy](../SECURITY.md).

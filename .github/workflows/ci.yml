@@ -197,7 +197,7 @@ jobs:
       - name: Run all firmware Python tests
         shell: bash
         run: |
-          mapfile -d '' tests < <(find firmware/test -type f -name 'test*.py' -print0 | sort -z)
+          mapfile -d '' tests < <(git ls-files -z -- 'firmware/test/**/test_*.py' | sort -z)
           if ((${#tests[@]} == 0)); then
             echo "::error::No firmware Python tests found."
             exit 1

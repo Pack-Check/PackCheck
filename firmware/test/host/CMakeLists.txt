@@ -14,7 +14,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 file(GLOB_RECURSE FIRMWARE_HOST_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
-add_executable(firmware_host_tests main.cpp ${FIRMWARE_HOST_TEST_SOURCES})
+add_executable(firmware_host_tests ${FIRMWARE_HOST_TEST_SOURCES})
 # The same headers the firmware compiles ("logic/....h")
 target_include_directories(firmware_host_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main)
 if(MSVC)
