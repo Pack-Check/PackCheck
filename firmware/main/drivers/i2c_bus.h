@@ -1,7 +1,8 @@
 /* =========================================================
  * Module  : i2c_bus (driver)
- * Purpose : Owns the single I2C bus shared by MPU6050,
- *           VL53L0X x2 and MAX17043.
+ * Purpose : Owns both I2C buses:
+ *             Sensors: MPU6050 and VL53L0X x2
+ *             Gauge  : MAX17048 fuel gauge only
  * Notes   : - ESP-IDF I2C master driver is thread-safe per bus,
  *             so drivers on different tasks may share it.
  *           - Holds both TOF sensors in shutdown (XSHUT LOW) at
@@ -17,18 +18,23 @@
 
 namespace i2c_bus {
 
+enum class Bus { Sensors, Gauge };
+
+// False only if the sensor bus fails. A failed gauge bus is logged and
+// the battery level stays unknown.
 bool init();
 
 // Add a 7-bit device. Returns nullptr on failure.
-i2c_master_dev_handle_t add_device(uint8_t address);
+i2c_master_dev_handle_t add_device(uint8_t address, Bus bus = Bus::Sensors);
 
 // Remove a device handle (e.g. after a sensor changes address).
 void remove_device(i2c_master_dev_handle_t dev);
 
 // True if a device ACKs at this address.
-bool probe(uint8_t address);
+bool probe(uint8_t address, Bus bus = Bus::Sensors);
 
-// Log every address that responds (boot diagnostic).
+// Log every address that responds on the sensor bus, and whether the
+// fuel gauge responds on its own bus (boot diagnostic).
 void scan_and_log();
 
 // Register helpers (timeouts handled inside).

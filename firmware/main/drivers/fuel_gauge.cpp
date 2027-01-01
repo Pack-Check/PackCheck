@@ -36,11 +36,11 @@ namespace fuel_gauge {
 bool init()
 {
     s_ok = false;
-    if (!i2c_bus::probe(ADDRESS)) {
+    if (!i2c_bus::probe(ADDRESS, i2c_bus::Bus::Gauge)) {
         ESP_LOGE(TAG, "Not found at 0x%02X", ADDRESS);
         return false;
     }
-    if (!s_dev) s_dev = i2c_bus::add_device(ADDRESS);
+    if (!s_dev) s_dev = i2c_bus::add_device(ADDRESS, i2c_bus::Bus::Gauge);
     if (!s_dev) return false;
 
     Raw r{};
