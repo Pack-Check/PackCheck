@@ -49,4 +49,25 @@ class MqttServicePayloadTest {
                 () -> service.buildTaskRequestPayload(3, "Room 101", null)
         );
     }
+
+    @Test
+    void taskIdIsIncludedInPayloadAndBoundedToFirmwareLimit() throws Exception {
+        ObjectMapper objectMapper = new ObjectMapper();
+        MqttService service = new MqttService(null, null, objectMapper, null, null, null);
+
+        String taskId = "3f2b8c1e-6d4a-4b7e-9a1c-2e5f7d9b0a12";
+        String payload = service.buildTaskRequestPayload(4, "Room 402", TaskType.CHECK_OUT, taskId);
+
+        var node = objectMapper.readTree(payload);
+        assertEquals(4, node.get("requestedFloor").asInt());
+        assertEquals("Room 402", node.get("requestedRoom").asText());
+        assertEquals("CHECK_OUT", node.get("taskType").asText());
+        assertEquals(taskId, node.get("taskId").asText());
+
+        String overLimitTaskId = "a".repeat(MqttService.MAX_TASK_ID_LENGTH + 1);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.buildTaskRequestPayload(4, "Room 402", TaskType.CHECK_OUT, overLimitTaskId)
+        );
+    }
 }

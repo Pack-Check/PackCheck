@@ -5,7 +5,7 @@ import { Eye, EyeOff, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { getManagers, getAdminCredentials } from "@/lib/mockDb";
+import { persistAuthCredentials } from "@/lib/authStorage";
 import { API_BASE_URL } from "@/lib/apiConfig";
 
 interface LoginFormProps {
@@ -14,7 +14,7 @@ interface LoginFormProps {
 }
 
 export default function LoginForm({ role, onSuccess }: LoginFormProps) {
-  const { login, hotelConfig, updateHotelConfig } = useAuth();
+  const { login } = useAuth();
   const [emailOrId, setEmailOrId] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -54,6 +54,7 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
     // Verify based on role
     let verifiedName = "";
     let verifiedHotelName = "";
+    let verifiedHotelId: number | undefined;
     let verificationError = "";
 
     if (role === "admin") {
@@ -70,33 +71,30 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
         if (response.ok) {
           const data = await response.json();
           verifiedName = data.userName;
-          localStorage.setItem("pack_check_token", data.token);
+          const parsedHotelId = typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : undefined;
+          if (parsedHotelId !== undefined) {
+            verifiedHotelId = parsedHotelId;
+          }
           if (data.hotelName) {
             verifiedHotelName = data.hotelName;
-            localStorage.setItem("pack_check_hotel_name", data.hotelName);
-            updateHotelConfig({ 
-              ...hotelConfig, 
-              hotelName: data.hotelName,
-              setupCompleted: true,
-              isConfigured: true
-            });
           }
+          // Persists pack_check_token, pack_check_hotel_id, and pack_check_hotel_name to localStorage or sessionStorage based on rememberMe.
+          persistAuthCredentials(
+            {
+              token: data.token,
+              hotelId: parsedHotelId,
+              hotelName: data.hotelName,
+            },
+            rememberMe
+          );
         } else {
           const errorData = await response.json().catch(() => null);
           verificationError = errorData?.message || "Invalid admin credentials.";
         }
       } catch {
-        // Only allow local admin if credentials exist in mockDb and strictly match
-        const storedAdmin = getAdminCredentials();
-        if (storedAdmin && storedAdmin.email.toLowerCase() === emailOrId.trim().toLowerCase()) {
-          if (storedAdmin.passwordText === password) {
-            verifiedName = storedAdmin.name || "Administrator";
-          } else {
-            verificationError = "Invalid admin credentials.";
-          }
-        } else {
-          verificationError = "Unable to connect to authentication server. Please verify your connection.";
-        }
+        verificationError = "Unable to connect to authentication server. Please verify your connection.";
       }
     } else {
       try {
@@ -112,36 +110,29 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
         if (response.ok) {
           const data = await response.json();
           verifiedName = data.userName || "Bellboy Head";
-          localStorage.setItem("pack_check_token", data.token);
+          const parsedHotelId = typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : undefined;
+          if (parsedHotelId !== undefined) {
+            verifiedHotelId = parsedHotelId;
+          }
           if (data.hotelName) {
             verifiedHotelName = data.hotelName;
-            localStorage.setItem("pack_check_hotel_name", data.hotelName);
-            updateHotelConfig({ 
-              ...hotelConfig, 
-              hotelName: data.hotelName,
-              setupCompleted: true,
-              isConfigured: true
-            });
           }
+          persistAuthCredentials(
+            {
+              token: data.token,
+              hotelId: parsedHotelId,
+              hotelName: data.hotelName,
+            },
+            rememberMe
+          );
         } else {
           const errorData = await response.json().catch(() => null);
           verificationError = errorData?.message || "Invalid Bellboy Head credentials.";
         }
       } catch {
-        // Only allow local manager if account exists in mockDb and strictly matches
-        const managersList = getManagers();
-        const matchedManager = managersList.find(m => m.id.toLowerCase() === emailOrId.trim().toLowerCase());
-        if (matchedManager) {
-          if (matchedManager.status === "Inactive") {
-            verificationError = "This Bellboy Head account has been disabled.";
-          } else if (matchedManager.passwordText === password) {
-            verifiedName = matchedManager.name || matchedManager.id;
-          } else {
-            verificationError = "Invalid Bellboy Head credentials.";
-          }
-        } else {
-          verificationError = "Unable to connect to authentication server. Please verify your connection.";
-        }
+        verificationError = "Unable to connect to authentication server. Please verify your connection.";
       }
     }
 
@@ -178,7 +169,14 @@ export default function LoginForm({ role, onSuccess }: LoginFormProps) {
       className: "lux-toast-success",
     });
 
-    login(emailOrId.trim().toUpperCase(), verifiedName, role, verifiedHotelName);
+    login(
+      emailOrId.trim().toUpperCase(),
+      verifiedName,
+      role,
+      verifiedHotelName,
+      verifiedHotelId,
+      rememberMe
+    );
     onSuccess();
   };
 

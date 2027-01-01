@@ -2,12 +2,23 @@ package com.hotel.packcheck.dto;
 
 public class CartWebSocketStatus {
 
+    private Long hotelId;
     private String cartId;
     private Integer floor;
+    private String taskId;
     private String taskStatus;
+    private String refused;
     private String occupancy;
     private String motion;
     private int battery;
+
+    public Long getHotelId() {
+        return hotelId;
+    }
+
+    public void setHotelId(Long hotelId) {
+        this.hotelId = hotelId;
+    }
 
     public String getCartId() {
         return cartId;
@@ -25,12 +36,28 @@ public class CartWebSocketStatus {
         this.floor = floor;
     }
 
+    public String getTaskId() {
+        return taskId;
+    }
+
+    public void setTaskId(String taskId) {
+        this.taskId = taskId;
+    }
+
     public String getTaskStatus() {
         return taskStatus;
     }
 
     public void setTaskStatus(String taskStatus) {
         this.taskStatus = taskStatus;
+    }
+
+    public String getRefused() {
+        return refused;
+    }
+
+    public void setRefused(String refused) {
+        this.refused = refused;
     }
 
     public String getOccupancy() {

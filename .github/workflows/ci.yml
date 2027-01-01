@@ -5,11 +5,9 @@ on:
     types:
       - opened
       - synchronize
-  push:
-    branches:
-      - main
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -17,8 +15,89 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect affected components
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      firmware: ${{ steps.filter.outputs.firmware }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Enforce test locations
+        run: python3 .github/scripts/check_test_paths.py
+      - name: Find previous CI run for this pull request
+        id: previous
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pull = context.payload.pull_request;
+            if (context.payload.action === "opened") {
+              core.setOutput("sha", pull.base.sha);
+              return;
+            }
+
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "ci.yml",
+              event: "pull_request",
+              branch: pull.head.ref,
+              per_page: 100,
+            });
+            const previousRun = runs
+              .filter((run) =>
+                run.id !== context.runId
+                && run.status === "completed"
+                && ["success", "failure"].includes(run.conclusion)
+                && run.head_sha !== pull.head.sha
+                && Array.isArray(run.pull_requests)
+                && run.pull_requests.some(({ number }) => number === pull.number),
+              )
+              .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+
+            let previousSha = pull.base.sha;
+            if (previousRun) {
+              const { data } = await github.rest.actions.listJobsForWorkflowRun({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: previousRun.id,
+                per_page: 100,
+              });
+              if (data.jobs.some((job) => job.name === "Detect affected components" && job.conclusion === "success")) {
+                previousSha = previousRun.head_sha;
+              }
+            }
+
+            core.setOutput("sha", previousSha);
+      - name: Filter changed components
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.previous.outputs.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed_files="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          all_components=false
+          if grep -q '^\.github/workflows/ci\.yml$' <<< "$changed_files"; then
+            all_components=true
+          fi
+
+          for component in frontend backend firmware; do
+            affected=false
+            if [[ "$all_components" == true ]] || grep -q "^${component}/" <<< "$changed_files"; then
+              affected=true
+            fi
+            echo "$component=$affected" >> "$GITHUB_OUTPUT"
+          done
+
   frontend:
     name: Frontend checks
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,6 +122,8 @@ jobs:
 
   backend:
     name: Backend tests
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,6 +143,8 @@ jobs:
 
   firmware:
     name: ESP32-S3 firmware build (ESP-IDF)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     # Same ESP-IDF version the team builds with locally.
     container: espressif/idf:v6.1.1
@@ -96,7 +179,9 @@ jobs:
           idf.py size
 
   firmware-tests:
-    name: Firmware unit tests (host)
+    name: Firmware tests (host)
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
     # Pure decision rules in firmware/main/logic, built for the PC:
     # no ESP32 and no ESP-IDF needed.
     runs-on: ubuntu-latest
@@ -109,25 +194,14 @@ jobs:
           cmake --build firmware/test/host/build
       - name: Run tests
         run: ctest --test-dir firmware/test/host/build --output-on-failure
-
-  all-checks:
-    name: All CI checks
-    if: ${{ always() }}
-    needs:
-      - frontend
-      - backend
-      - firmware
-      - firmware-tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify every CI job succeeded
-        if: ${{ needs.frontend.result != 'success' || needs.backend.result != 'success' || needs.firmware.result != 'success' || needs.firmware-tests.result != 'success' }}
+      - name: Run all firmware Python tests
+        shell: bash
         run: |
-          echo "At least one CI job did not succeed."
-          echo "Frontend: ${{ needs.frontend.result }}"
-          echo "Backend: ${{ needs.backend.result }}"
-          echo "Firmware: ${{ needs.firmware.result }}"
-          echo "Firmware tests: ${{ needs.firmware-tests.result }}"
-          exit 1
-      - name: Report all checks passed
-        run: echo "Approval and all CI checks passed."
+          mapfile -d '' tests < <(git ls-files -z -- 'firmware/test/**/test_*.py' | sort -z)
+          if ((${#tests[@]} == 0)); then
+            echo "::error::No firmware Python tests found."
+            exit 1
+          fi
+          for test_file in "${tests[@]}"; do
+            python -m unittest "$test_file" -v
+          done

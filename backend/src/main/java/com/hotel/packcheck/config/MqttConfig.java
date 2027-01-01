@@ -10,6 +10,8 @@ public class MqttConfig {
     private String username;
     private String password;
     private String clientId;
+    private boolean legacyTopicsEnabled = false;
+    private long taskAckTimeoutMs = 3000L;
 
     private Topics topics = new Topics();
 
@@ -53,6 +55,22 @@ public class MqttConfig {
         this.clientId = clientId;
     }
 
+    public boolean isLegacyTopicsEnabled() {
+        return legacyTopicsEnabled;
+    }
+
+    public void setLegacyTopicsEnabled(boolean legacyTopicsEnabled) {
+        this.legacyTopicsEnabled = legacyTopicsEnabled;
+    }
+
+    public long getTaskAckTimeoutMs() {
+        return taskAckTimeoutMs;
+    }
+
+    public void setTaskAckTimeoutMs(long taskAckTimeoutMs) {
+        this.taskAckTimeoutMs = taskAckTimeoutMs;
+    }
+
     public Topics getTopics() {
         return topics;
     }
@@ -64,6 +82,8 @@ public class MqttConfig {
     public static class Topics {
 
         private String status;
+        private String online;
+        private String otaState;
         private String task;
         private String floor;
         private String mode;
@@ -74,6 +94,22 @@ public class MqttConfig {
 
         public void setStatus(String status) {
             this.status = status;
+        }
+
+        public String getOnline() {
+            return online;
+        }
+
+        public void setOnline(String online) {
+            this.online = online;
+        }
+
+        public String getOtaState() {
+            return otaState;
+        }
+
+        public void setOtaState(String otaState) {
+            this.otaState = otaState;
         }
 
         public String getTask() {

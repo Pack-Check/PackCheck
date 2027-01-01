@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    include: ["src/test/**/*.test.?(c|m)[jt]s?(x)"],
   },
   resolve: {
     alias: {

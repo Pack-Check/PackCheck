@@ -35,7 +35,7 @@ public class AdminAuthenticationService {
                 )
         );
 
-        Admin admin = adminRepository.findByEmail(request.getEmail())
+        Admin admin = adminRepository.findByEmailWithHotel(request.getEmail())
                 .orElseThrow(() ->
                         new RuntimeException("Admin not found.")
                 );
@@ -47,7 +47,8 @@ public class AdminAuthenticationService {
         return new AdminLoginResponse(
                 token,
                 admin.getName(),
-                admin.getHotel().getHotelName()
+                admin.getHotel().getHotelName(),
+                admin.getHotel().getHotelId()
         );
     }
 }

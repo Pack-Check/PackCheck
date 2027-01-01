@@ -33,13 +33,14 @@ import static org.mockito.Mockito.verify;
 
 class MqttServiceSubscriptionTest {
 
-    private static final String STATUS_TOPIC = "packcheck/v1/cart/+/status";
-    private static final String TASK_TOPIC = "packcheck/v1/cart/+/task";
-    private static final String FLOOR_TOPIC = "packcheck/v1/cart/+/floor";
-    private static final String MODE_TOPIC = "packcheck/v1/cart/+/mode";
+    private static final String STATUS_TOPIC = "packcheck/v1/hotel/+/cart/+/status";
+    private static final String TASK_TOPIC = "packcheck/v1/hotel/+/cart/+/task";
+    private static final String FLOOR_TOPIC = "packcheck/v1/hotel/+/cart/+/floor";
+    private static final String MODE_TOPIC = "packcheck/v1/hotel/+/cart/+/mode";
 
     private static final int MAX_RETRY_ATTEMPTS = 3;
 
+    private MqttConfig mqttConfig;
     private MqttClient mqttClient;
     private ManualScheduler scheduler;
     private MqttService service;
@@ -47,7 +48,7 @@ class MqttServiceSubscriptionTest {
     @BeforeEach
     void setUp() throws Exception {
 
-        MqttConfig mqttConfig = new MqttConfig();
+        mqttConfig = new MqttConfig();
         mqttConfig.setBroker("broker");
         mqttConfig.setPort(8883);
         mqttConfig.setUsername("user");
@@ -265,6 +266,41 @@ class MqttServiceSubscriptionTest {
         assertTrue(scheduler.shutdown);
         assertEquals(0, scheduler.pendingCount());
         verify(mqttClient, times(2)).subscribe(eq(STATUS_TOPIC), eq(1));
+    }
+
+    @Test
+    void legacyTopicsEnabledSubscribesToHotelAndLegacyWildcardsWithoutDuplicates() throws Exception {
+        mqttConfig.setLegacyTopicsEnabled(true);
+
+        assertDoesNotThrow(() -> service.connectComplete(true, "ssl://broker:8883"));
+
+        verify(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(TASK_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(FLOOR_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(MODE_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq("packcheck/v1/cart/+/status"), eq(1));
+        verify(mqttClient).subscribe(eq("packcheck/v1/cart/+/task"), eq(1));
+        verify(mqttClient).subscribe(eq("packcheck/v1/cart/+/floor"), eq(1));
+        verify(mqttClient).subscribe(eq("packcheck/v1/cart/+/mode"), eq(1));
+        verify(mqttClient, times(8)).subscribe(anyString(), anyInt());
+    }
+
+    @Test
+    void reconnectSubscribesToOnlineAndOtaStateWhenConfigured() throws Exception {
+        String onlineTopic = "packcheck/v1/hotel/+/cart/+/online";
+        String otaStateTopic = "packcheck/v1/hotel/+/cart/+/ota/state";
+        mqttConfig.getTopics().setOnline(onlineTopic);
+        mqttConfig.getTopics().setOtaState(otaStateTopic);
+
+        assertDoesNotThrow(() -> service.connectComplete(true, "ssl://broker:8883"));
+
+        verify(mqttClient).subscribe(eq(STATUS_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(onlineTopic), eq(1));
+        verify(mqttClient).subscribe(eq(otaStateTopic), eq(1));
+        verify(mqttClient).subscribe(eq(TASK_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(FLOOR_TOPIC), eq(1));
+        verify(mqttClient).subscribe(eq(MODE_TOPIC), eq(1));
+        verify(mqttClient, times(6)).subscribe(anyString(), anyInt());
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

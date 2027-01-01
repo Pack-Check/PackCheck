@@ -117,15 +117,14 @@ describe("3.3 — Navbar Login button opens AuthModal", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3.4  Admin login authenticates
-// CONFIRMED: LoginForm.tsx reads stored admin credentials via getAdminCredentials();
-//            validates email + password against localStorage; calls login() on success
+// 3.4  Admin login authenticates through the backend
 // ─────────────────────────────────────────────────────────────────────────────
 describe("3.4 — Admin login authenticates and routes to workspace", () => {
   it("LoginForm.tsx handles admin role authentication", () => {
     const form = read(src("components", "LoginForm.tsx"));
     expect(form).toMatch(/role === "admin"/);
-    expect(form).toMatch(/getAdminCredentials/);
+    expect(form).toMatch(/\/admin\/login/);
+    expect(form).not.toMatch(/getAdminCredentials/);
   });
 
   it("LoginForm.tsx calls login() on successful admin auth", () => {
@@ -139,24 +138,22 @@ describe("3.4 — Admin login authenticates and routes to workspace", () => {
     expect(ctx).toMatch(/const login = /);
   });
 
-  it("mockDb.ts exposes saveAdminCredentials and getAdminCredentials", () => {
+  it("mockDb.ts does not persist admin passwords in localStorage", () => {
     const db = read(src("lib", "mockDb.ts"));
-    expect(db).toMatch(/export function saveAdminCredentials/);
-    expect(db).toMatch(/export function getAdminCredentials/);
+    expect(db).not.toMatch(/saveAdminCredentials|getAdminCredentials/);
+    expect(db).toMatch(/removeItem\("admin_credentials"\)/);
   });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3.5  Bellboy Head login authenticates via stored managers
-// CONFIRMED: LoginForm fetches managers from mockDb and matches by id;
-//            no hardcoded demo accounts — all bellboy heads are user-created
+// 3.5  Bellboy Head login authenticates through the backend
 // ─────────────────────────────────────────────────────────────────────────────
-describe("3.5 — Bellboy Head login authenticates via stored managers", () => {
-  it("LoginForm.tsx handles manager role authentication via mockDb", () => {
+describe("3.5 — Bellboy Head login authenticates through the backend", () => {
+  it("LoginForm.tsx does not authenticate managers from cached passwords", () => {
     const form = read(src("components", "LoginForm.tsx"));
     expect(form).toMatch(/role === "manager"/);
-    expect(form).toMatch(/getManagers\(\)/);
-    expect(form).toMatch(/matchedManager/);
+    expect(form).toMatch(/\/bellboy-head\/login/);
+    expect(form).not.toMatch(/getManagers|matchedManager|passwordText/);
   });
 
   it("mockDb.ts getManagers returns empty array for fresh installs (no hardcoded accounts)", () => {
@@ -183,7 +180,11 @@ describe("3.5 — Bellboy Head login authenticates via stored managers", () => {
 describe("3.6 — Hotel setup wizard persists to localStorage", () => {
   it("AuthContext.tsx setupHotel() calls saveHotelConfig", () => {
     const ctx = read(src("context", "AuthContext.tsx"));
-    expect(ctx).toMatch(/saveHotelConfig\(/);
+    const setupHotel = ctx.slice(ctx.indexOf("const setupHotel = "), ctx.indexOf("const updateHotelConfig = "));
+    expect(setupHotel).toMatch(/const setupScope: HotelCacheScope/);
+    expect(setupHotel).toMatch(/hotelId: resolveCurrentHotelId\(\)/);
+    expect(setupHotel).toMatch(/hotelId: setupScope\.hotelId/);
+    expect(setupHotel).toMatch(/saveHotelConfig\(newConfig,\s*setupScope\)/);
     expect(ctx).toMatch(/const setupHotel = /);
   });
 
@@ -472,9 +473,9 @@ describe("3.15 — Manager CRUD persists to localStorage via mockDb", () => {
     expect(ctx).toMatch(/const deleteManager = /);
   });
 
-  it("AuthContext.tsx resetManagerPassword() calls saveManagers", () => {
+  it("AuthContext.tsx does not expose a client-side password reset", () => {
     const ctx = read(src("context", "AuthContext.tsx"));
-    expect(ctx).toMatch(/const resetManagerPassword = /);
+    expect(ctx).not.toMatch(/resetManagerPassword|passwordText/);
   });
 
   it("mockDb.ts saveManagers writes hotel_managers to localStorage", () => {
@@ -484,10 +485,10 @@ describe("3.15 — Manager CRUD persists to localStorage via mockDb", () => {
 
   it("all CRUD functions call saveManagers (count check)", () => {
     const ctx = read(src("context", "AuthContext.tsx"));
-    // saveManagers should appear at least 6 times (once per CRUD operation)
+    // Manager profile CRUD persists only non-sensitive fields.
     const matches = ctx.match(/saveManagers\(/g);
     expect(matches).not.toBeNull();
-    expect(matches!.length).toBeGreaterThanOrEqual(6);
+    expect(matches!.length).toBeGreaterThanOrEqual(5);
   });
 });
 

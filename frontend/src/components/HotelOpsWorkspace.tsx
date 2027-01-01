@@ -44,6 +44,8 @@ import { useAuth } from "@/context/AuthContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import NumericKeypadInput from "@/components/NumericKeypadInput";
 import { API_BASE_URL } from "@/lib/apiConfig";
+import { getAuthToken, setAuthHotelId } from "@/lib/authStorage";
+import { extractTaskErrorMessage } from "@/lib/cartStatus";
 import {
   processReceptionNotificationEvent,
   syncAlertedRequestsCache
@@ -266,7 +268,7 @@ function OverviewPage({ hotelConfig, carts, requests, userName }: { hotelConfig:
 
   useEffect(() => {
     const fetchCounts = async () => {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       try {
         const res = await fetch(`${API_BASE_URL}/packcheck/carts/active/count`, {
           headers: token ? { "Authorization": `Bearer ${token}` } : {}
@@ -517,7 +519,7 @@ function FleetOperationsPage({
 
     setIsAddingCart(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts`, {
         method: "POST",
         headers: {
@@ -547,7 +549,7 @@ function FleetOperationsPage({
     if (!confirmDeleteCartId) return;
     setIsDeletingCart(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts`, {
         method: "DELETE",
         headers: {
@@ -576,7 +578,7 @@ function FleetOperationsPage({
     const newMode = cart.status === "Maintenance" ? "ACTIVE" : "MAINTENANCE";
     setIsChangingModeCartId(cart.id);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/carts/mode`, {
         method: "PATCH",
         headers: {
@@ -610,7 +612,7 @@ function FleetOperationsPage({
 
     setIsSubmittingRequest(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/request`, {
         method: "POST",
         headers: {
@@ -636,8 +638,8 @@ function FleetOperationsPage({
         setRequestRoom("");
         setRequestTaskType("CHECK_IN");
       } else {
-        const errText = await response.text().catch(() => null);
-        toast.error("Request Failed", { description: errText || "Could not send the request." });
+        const errText = await extractTaskErrorMessage(response);
+        toast.error(response.status === 409 ? "Cart Unavailable" : "Request Failed", { description: errText });
       }
     } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
@@ -851,8 +853,12 @@ function FleetOperationsPage({
                       const isIdle = taskStatus === "IDLE";
                       const isSent = !isIdle && (taskStatus === "SENT" || activeRequest?.actionState === "Sent" || cart.currentTask === "Sent");
 
-                      if (!isIdle && taskStatus === "WAITING") {
-                        requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>Waiting</span>;
+                      if (!isIdle && (taskStatus === "WAITING" || taskStatus === "WAITING_FOR_ACCEPT")) {
+                        requestActionContent = (
+                          <span className="lux-status-tag" style={{ color: "var(--lux-gold)", borderColor: "var(--lux-gold)" }}>
+                            {taskStatus === "WAITING_FOR_ACCEPT" ? "Awaiting Accept" : "Waiting"}
+                          </span>
+                        );
                       } else if (!isIdle && taskStatus === "IN_PROGRESS") {
                         requestActionContent = <span className="lux-status-tag" style={{ color: "var(--lux-blue)", borderColor: "var(--lux-blue)" }}>In Progress</span>;
                       } else if (!isIdle && taskStatus === "CART_REACHED_GUEST") {
@@ -1243,7 +1249,7 @@ function RequestActivityPage({
 
     setIsAssigning(true);
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/request`, {
         method: "POST",
         headers: {
@@ -1276,8 +1282,8 @@ function RequestActivityPage({
         setAssignRoom("");
         setAssignTaskType("CHECK_IN");
       } else {
-        const errText = await response.text().catch(() => null);
-        toast.error("Request Failed", { description: errText || "Could not send the request." });
+        const errText = await extractTaskErrorMessage(response);
+        toast.error(response.status === 409 ? "Cart Unavailable" : "Request Failed", { description: errText });
       }
     } catch {
       toast.error("Connection Error", { description: "Unable to reach the server." });
@@ -1669,7 +1675,7 @@ function ManagerAdministrationPage({
 }: {
   managers: Manager[];
   hotelName: string;
-  createManager: (managerId: string, password: string, name?: string) => Manager;
+  createManager: (managerId: string, name?: string) => Manager;
   disableManager: (id: string) => void;
   enableManager: (id: string) => void;
   deleteManager: (id: string) => void;
@@ -1678,11 +1684,10 @@ function ManagerAdministrationPage({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [showAddForm, setShowAddForm] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
 
   const handleDeleteManager = async (loginId: string) => {
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/bellboy-head`, {
         method: "DELETE",
         headers: { 
@@ -1712,15 +1717,19 @@ function ManagerAdministrationPage({
     setIsSubmitting(true);
     
     try {
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/bellboy-head/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { "Authorization": `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ hotelName })
       });
 
       if (response.ok) {
         const data = await response.json();
-        createManager(data.loginId, data.password);
+        createManager(data.loginId);
         toast.success(`Bellboy Head added.`, { description: `UID: ${data.loginId} · Password: ${data.password}` });
         setShowAddForm(false);
       } else {
@@ -1732,10 +1741,6 @@ function ManagerAdministrationPage({
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const togglePassword = (id: string) => {
-    setVisiblePasswords(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
   const copyToClipboard = (text: string, label: string) => {
@@ -1807,7 +1812,6 @@ function ManagerAdministrationPage({
           <tr>
             <th>Bellboy Head</th>
             <th>UID</th>
-            <th>Password</th>
             <th>Status</th>
             <th className="text-center">Actions</th>
           </tr>
@@ -1815,7 +1819,7 @@ function ManagerAdministrationPage({
         <tbody>
           {filteredAndSorted.length === 0 ? (
             <tr>
-              <td colSpan={5} className="px-6 py-16 text-center">
+              <td colSpan={4} className="px-6 py-16 text-center">
                 <p className="text-sm" style={{ color: "var(--lux-text-faint)" }}>No bellboy heads found.</p>
               </td>
             </tr>
@@ -1842,9 +1846,6 @@ function ManagerAdministrationPage({
                       <span className="text-sm font-medium" style={{ color: "var(--lux-text-primary)" }}>
                         {manager.name || "Unnamed"}
                       </span>
-                      <span className="text-[10px]" style={{ color: "var(--lux-text-faint)" }}>
-                        {manager.phoneNumber || "No phone"}
-                      </span>
                     </div>
                   </div>
                 </td>
@@ -1856,29 +1857,6 @@ function ManagerAdministrationPage({
                       className="p-1 transition-colors hover:opacity-70"
                       style={{ color: "var(--lux-text-faint)" }}
                       title="Copy UID"
-                    >
-                      <Copy className="h-3 w-3" strokeWidth={1.5} />
-                    </button>
-                  </div>
-                </td>
-                <td>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-mono" style={{ color: "var(--lux-text-secondary)" }}>
-                      {visiblePasswords[manager.id] ? manager.passwordText : "••••••"}
-                    </span>
-                    <button
-                      onClick={() => togglePassword(manager.id)}
-                      className="p-1 transition-colors hover:opacity-70"
-                      style={{ color: "var(--lux-text-faint)" }}
-                      title={visiblePasswords[manager.id] ? "Hide password" : "Show password"}
-                    >
-                      {visiblePasswords[manager.id] ? <EyeOff className="h-3 w-3" strokeWidth={1.5} /> : <Eye className="h-3 w-3" strokeWidth={1.5} />}
-                    </button>
-                    <button
-                      onClick={() => copyToClipboard(manager.passwordText, "Password")}
-                      className="p-1 transition-colors hover:opacity-70"
-                      style={{ color: "var(--lux-text-faint)" }}
-                      title="Copy password"
                     >
                       <Copy className="h-3 w-3" strokeWidth={1.5} />
                     </button>
@@ -1910,22 +1888,6 @@ function ManagerAdministrationPage({
                           >
                             <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                             Copy UID
-                          </button>
-                          <button
-                            onClick={() => { copyToClipboard(manager.passwordText, "Password"); setOpenMenuId(null); }}
-                            className="w-full flex items-center gap-3 px-4 py-3 text-[10px] uppercase tracking-[0.18em] transition-colors hover:opacity-70"
-                            style={{ color: "var(--lux-text-secondary)" }}
-                          >
-                            <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                            Copy Password
-                          </button>
-                          <button
-                            onClick={() => { togglePassword(manager.id); setOpenMenuId(null); }}
-                            className="w-full flex items-center gap-3 px-4 py-3 text-[10px] uppercase tracking-[0.18em] transition-colors hover:opacity-70"
-                            style={{ color: "var(--lux-gold)" }}
-                          >
-                            {visiblePasswords[manager.id] ? <EyeOff className="h-3.5 w-3.5" strokeWidth={1.5} /> : <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />}
-                            {visiblePasswords[manager.id] ? "Hide Password" : "Check Password"}
                           </button>
                           <div className="h-px my-1" style={{ backgroundColor: "var(--lux-border-subtle)" }} />
                           {manager.status === "Active" ? (
@@ -2037,7 +1999,7 @@ function HotelConfigurationPage({
     setIsUpdating(true);
 
     try {
-      const token = localStorage.getItem("pack_check_token");
+      const token = getAuthToken();
       const response = await fetch(`${API_BASE_URL}/packcheck/configuration`, {
         method: "PATCH",
         headers: {
@@ -2055,8 +2017,16 @@ function HotelConfigurationPage({
 
       if (response.ok) {
         const data = await response.json();
+        const updatedHotelId =
+          typeof data.hotelId === "number" && Number.isInteger(data.hotelId) && data.hotelId > 0
+            ? data.hotelId
+            : profile.hotelId;
+        if (updatedHotelId !== undefined) {
+          setAuthHotelId(updatedHotelId);
+        }
         updateHotelConfig({
           ...profile,
+          hotelId: updatedHotelId,
           hotelName: data.hotelName,
           city: data.city,
           state: data.state,

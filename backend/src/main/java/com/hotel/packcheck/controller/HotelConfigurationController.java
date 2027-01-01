@@ -4,6 +4,7 @@ import com.hotel.packcheck.dto.HotelConfigurationRequest;
 import com.hotel.packcheck.dto.HotelConfigurationResponse;
 import com.hotel.packcheck.dto.HotelDetailsUpdateRequest;
 import com.hotel.packcheck.security.AdminUserDetails;
+import com.hotel.packcheck.security.BellboyHeadUserDetails;
 import com.hotel.packcheck.service.HotelConfigurationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,24 @@ public class HotelConfigurationController {
             HotelConfigurationService hotelConfigurationService) {
 
         this.hotelConfigurationService = hotelConfigurationService;
+    }
+
+    @GetMapping("/current")
+    public ResponseEntity<HotelConfigurationResponse> getCurrentHotelDetails(
+            Authentication authentication) {
+
+        Long hotelId;
+        if (authentication.getPrincipal() instanceof AdminUserDetails adminUserDetails) {
+            hotelId = adminUserDetails.getAdmin().getHotel().getHotelId();
+        } else if (authentication.getPrincipal() instanceof BellboyHeadUserDetails bellboyHeadUserDetails) {
+            hotelId = bellboyHeadUserDetails.getBellboyHead().getHotel().getHotelId();
+        } else {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        return ResponseEntity.ok(
+                hotelConfigurationService.getHotelDetails(hotelId)
+        );
     }
 
     @PostMapping

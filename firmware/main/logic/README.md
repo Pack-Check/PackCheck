@@ -20,3 +20,4 @@ it belongs in `services/` or `net/` instead.
 | `task_id.h` | `net/mqtt_link.cpp`, `net/net_bus.h`, `app/task.h` | taskId size limit |
 | `task_refusal.h` | `core/app_task.cpp`, `net/mqtt_link.cpp` | rejected taskId correlation and reconnect state isolation |
 | `task_assignment_rule.h` | `core/app_task.cpp` | pre-assignment maintenance and OTA gate |
+| `mqtt_recovery.h` | `net/mqtt_link.cpp` | offline task-event queue, reconnect flush/hello gating, retry backoff, wrap-safe elapsed/ago helpers |

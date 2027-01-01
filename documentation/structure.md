@@ -66,7 +66,7 @@ backend/
 │   │   │   │
 │   │   │   ├── mqtt/
 │   │   │   │   └── MqttService.java             ← HiveMQ TLS connection, subscriber, publisher
-│   │   │   │                                       Topics: packcheck/v1/cart/{id}/{status|task|floor|mode}
+│   │   │   │                                       Topics: packcheck/v1/hotel/{hotelId}/cart/{id}/{status|task|floor|mode}
 │   │   │   │
 │   │   │   ├── repository/                      ← Spring Data JPA interfaces
 │   │   │   │   ├── AdminRepository.java
@@ -104,7 +104,7 @@ backend/
 │   │       └── application.yaml                     ← DB, MQTT, JWT, Firebase, CORS config
 │   │
 │   └── test/java/com/hotel/packcheck/
-│       └── PackcheckApplicationTests.java
+│       └── PackcheckApplicationTest.java
 │
 ├── Dockerfile                                       ← Docker image definition
 ├── mvnw / mvnw.cmd                                  ← Maven wrapper scripts

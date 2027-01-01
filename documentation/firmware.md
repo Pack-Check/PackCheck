@@ -127,7 +127,7 @@ Testing note: the native USB port stops in light sleep, so while it is plugged i
 
 ## Connectivity
 
-All topics start with `packcheck/v1/cart/<cartId>/`. QoS 1, keepalive 30 s, TLS with certificate verification. Full contract: [mqtt-contract.md](./mqtt-contract.md).
+All topics start with `packcheck/v1/hotel/<hotelId>/cart/<cartId>/` (falling back to `packcheck/v1/cart/<cartId>/` only if `hotel_id` is not yet provisioned in flash). QoS 1, keepalive 30 s, TLS with certificate verification. Full contract: [mqtt-contract.md](./mqtt-contract.md).
 
 When the network is down: task events are queued (16 entries) and sent after the reconnect with `ago`; MQTT pauses while Wi-Fi is down; Wi-Fi reconnects with back-off. Retained task messages and duplicate task IDs are ignored.
 
@@ -145,7 +145,7 @@ Safety rules in the cart:
 Release procedure:
 1. Raise `PROJECT_VER` in `firmware/CMakeLists.txt` and run `idf.py build`; the build signs `build/packcheck.bin` with `keys/packcheck_signing_key.pem`.
 2. Create a GitHub release in `Pack-Check/packcheck-firmware`, tag `v<version>` (with the v), attach `build/packcheck.bin`.
-3. Publish `{"version":"<version>","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v<version>/packcheck.bin"}` to `packcheck/v1/cart/<id>/ota`.
+3. Publish `{"version":"<version>","url":"https://github.com/Pack-Check/packcheck-firmware/releases/download/v<version>/packcheck.bin"}` to `packcheck/v1/hotel/<hotelId>/cart/<id>/ota`.
 4. Watch `ota/state`: UPDATED with the new `fw` means done.
 
 Signing key rules: the `.pem` never goes into git (`keys/` and `*.pem` are ignored, and CI fails if one is tracked), chat, screenshots or the cloud; it is backed up privately. CI builds with a throwaway key and never publishes that image.
@@ -162,15 +162,15 @@ idf.py -p COMx flash monitor
 - External components (MQTT client, cJSON) download on the first build; commit `dependencies.lock`, never `managed_components/`.
 
 Provisioning (USB only):
-1. Type `provision`: cart ID, broker host and port, MQTT username and password (the password is never shown again).
+1. Type `provision`: hotel ID, cart ID, broker host and port, MQTT username and password (the password is never shown again).
 2. Wi-Fi: hold WIFI_SETUP while powering on; pick the hotel network on a phone via the cart's hotspot.
 3. Calibration (technician): hold CALIBRATION_PAGE 2 s, empty cart in its normal position, press CALIBRATION.
 4. Floor beacons: iBeacons with the PackCheck UUID need no setup; other tags `beacon add <MAC> <floor>`; set the close level with `floor threshold <dBm>` after a `floor survey` in the hotel.
 
 | Command | What it does |
 |---|---|
-| `show` | Cart ID, broker, firmware, Wi-Fi, MQTT, floor, update and power state |
-| `provision` / `clear` | Set or erase cart ID and MQTT login |
+| `show` | Hotel ID, Cart ID, broker, firmware, Wi-Fi, MQTT, floor, update and power state |
+| `provision` / `mqtt-rotate` / `clear` | Set all settings, rotate only MQTT credentials (keeps hotel, cart, broker, Wi-Fi, calibration), or erase provisioning |
 | `beacon scan` / `list` / `add` / `del` | Find and register BLE tags |
 | `floor watch` / `survey` / `history [clear]` / `threshold [dBm]` | Live floor signals, guided measurement, diary, close level |
 | `ota <version> <url>` | Start a signed update over USB (team only) |
@@ -189,6 +189,8 @@ Provisioning (USB only):
 | Power | Motion wake-up on GPIO 13 | Not yet confirmed in a log |
 | Power | Average current, run time per charge | Not measured (hardware fix first) |
 | Battery | Percentage from the MAX17043 | Fails on the prototype; gauge replacement planned |
+| Soak (host) | Automated Python soak-analyzer tests (`firmware/test/soak/test_soak_test.py`) + 72 h accelerated MQTT recovery simulation (`firmware/tools/soak_test.py simulate`) | Passed (host simulation only — not ESP32-S3 hardware) |
+| Soak (hardware) | 24–72 h continuous run on ESP32-S3 with controlled broker/network interruptions | Pending hardware run (procedure, firmware diagnostics, and analyzer ready) |
 
 ## Unit tests (host)
 
@@ -200,7 +202,120 @@ cmake --build firmware/test/host/build
 ctest --test-dir firmware/test/host/build --output-on-failure
 ```
 
-CI runs them in the `firmware-tests` job. Drivers, BLE, Wi-Fi, MQTT and OTA need the hardware or the network and are covered by the hardware tests above.
+CI runs them in the `firmware-tests` job. This includes `test_mqtt_recovery.cpp`, which covers offline task-event queueing, FIFO ordering under enqueue failure, retry backoff, hello delivery after reconnect, disconnect during the hello wait window, drop-oldest overflow behavior, and 32-bit millisecond wrap-around. Drivers, BLE, Wi-Fi, MQTT TLS transport and OTA need the hardware or the network and are covered by the hardware tests above.
+
+## Long-duration soak test (24–72 h)
+
+The firmware emits the telemetry required for a repeatable 24–72 h stability run without any extra debug build:
+
+- **Boot banner (`sysinfo`):** firmware version, build date/time, ESP-IDF version, chip revision/cores, flash size, PSRAM size, initial free RAM/PSRAM, and last reset reason.
+- **Heartbeat (`heartbeat`):** every 10 s (ACTIVE) or 60 s (IDLE) — beat count, uptime in seconds, free internal RAM, minimum free internal RAM, **largest contiguous free internal block** (`max`), free PSRAM, MQTT state, and counters `c` (connects), `d` (disconnects), `q` (queued offline events), `ef` (enqueue failures), and `dr` (oldest queued events dropped).
+- **Console (`show`):** prints the same reset reason, memory stats, and MQTT counters on demand.
+
+### Setup (hardware run)
+
+1. Build and flash the target release firmware (record `PROJECT_VER` from `firmware/CMakeLists.txt` and git commit SHA).
+2. Provision the test cart over USB (`provision` + Wi-Fi setup) pointing at a staging/test MQTT broker over TLS port 8883. **Never record passwords, tokens, or signing keys in logs or committed evidence.**
+3. Use `power auto` for production-like light-sleep behavior (or document `power stay` if testing with USB always connected and note the difference).
+4. Record hardware details: board revision, ESP32-S3 N16R8, attached sensors (VL53L0X x2, MPU6050, MAX1704x, ILI9341), power supply source, and ambient conditions.
+
+### Execution & controlled interruptions
+
+Start timestamped capture on the host PC (requires Python 3.10+; `pyserial` only needed for `--port`, otherwise pipe `idf.py monitor`):
+
+```bash
+# Option A: pipe ESP-IDF monitor output (no extra pip dependencies)
+idf.py -C firmware -p COMx monitor | python firmware/tools/soak_test.py capture --input - \
+  --output-dir soak-artifacts/run-001 \
+  --firmware-version 0.15.3 \
+  --hardware "ESP32-S3 N16R8" \
+  --cart-id CRT-SOAK-01 \
+  --hotel-id 1 \
+  --broker-host staging-broker.example \
+  --power-mode auto \
+  --target-hours 24
+
+# Option B: analyze an existing raw or captured log file
+python firmware/tools/soak_test.py analyze --input soak-artifacts/run-001/soak.log \
+  --target-hours 24 \
+  --json-out soak-artifacts/run-001/summary.json \
+  --md-out soak-artifacts/run-001/summary.md
+```
+
+During the 24–72 h run, execute this controlled interruption schedule and note UTC timestamps in `soak-artifacts/run-001/metadata.json` (`--notes`):
+
+1. **Baseline (0–2 h):** Normal idle/active operation with at least 2 full task cycles.
+2. **Broker outage (e.g., T+2 h, T+14 h, T+26 h):** Block port 8883 or restart the test broker for 2–5 minutes while Wi-Fi stays up. Verify `mqtt: DISCONNECTED`, offline task event queueing (`Offline: kept ...`), reconnect (`CONNECTED`), FIFO flush with `ago`, and hello (`fw`, `rssi`, `up`).
+3. **Wi-Fi loss (e.g., T+6 h, T+18 h):** Disable/reboot the test AP for 2–5 minutes. Verify `Wi-Fi down: MQTT paused`, Wi-Fi reconnect, MQTT reconnect, and status continuity.
+4. **Silent drop / outbox pressure (optional):** Drop packets at the firewall without sending TCP RST for ~60 s to confirm keepalive timeout recovery and zero lost task transitions (within the 16-entry queue).
+5. **Steady-state tail (final 6–12 h):** Leave undisturbed and confirm no drift in free internal RAM, minimum free RAM, largest contiguous block, or PSRAM.
+
+### Evidence captured
+
+`soak_test.py capture` writes `soak.log` (UTC ISO-8601 timestamps, secrets redacted), `metadata.json` (firmware version, hardware details, broker host only, power mode, target duration, notes), `summary.json`, and `summary.md` covering:
+
+- Uptime span and timestamps (first/last)
+- Boot/reset count and reset reasons (plus any panic/watchdog/brownout markers)
+- Free, minimum, and largest-block internal RAM + PSRAM (start, end, net drop, OLS slope in KB/h)
+- MQTT event counts (`connects`, `disconnects`, `wifi_pauses`, `enqueue_failures`, `dropped_oldest`)
+- Status continuity (`tx_messages`, `hellos`, `missing_hellos`, `offline_kept`, `offline_flushes`, `invalid_json`)
+
+### Pass / fail criteria
+
+| Check | Pass | Fail | Inconclusive |
+|---|---|---|---|
+| `no_unexpected_resets` | 1 boot, no fault reset reason, no uptime regression, no crash/WDT markers | >1 boot, any fault reset (`CRASH`, `*WATCHDOG`, `BROWNOUT`), uptime regression, or crash marker | Empty log |
+| `heap_stability` | Net internal RAM drop ≤ 16 KB and slope ≥ -0.5 KB/h (over ≥ 0.5 h) | Drop > 16 KB or sustained negative slope < -0.5 KB/h | < 2 heartbeat samples |
+| `mqtt_recovery` | ≥ 1 controlled disconnect observed, ended `CONNECTED`, `dropped_oldest == 0` | Still disconnected at end, never reconnected, or any `dropped_oldest > 0` | No disconnect injected/observed |
+| `status_continuity` | Every reconnect sent a hello (`fw`, `up`), valid JSON, non-negative `ago`, no uptime regression | Invalid JSON, missing hello after reconnect, negative `ago`, or uptime regression | No MQTT TX/connect events |
+| `duration_target` | Observed uptime span ≥ target hours (24 h minimum, 72 h recommended) | — | Observed uptime span < target hours |
+
+A run is marked **PASS** only when every check passes. Short runs (< 24 h) or runs without injected outages are reported as **INCONCLUSIVE**, never as a pass.
+
+### Host simulation & defects found
+
+When hardware is unavailable, you can run the stdlib-only host simulation and analyzer unit tests:
+
+```bash
+python firmware/tools/soak_test.py simulate --hours 72
+python -m unittest firmware/test/soak/test_soak_test.py -v
+```
+
+During the soak-readiness code audit of `firmware/main/net/mqtt_link.cpp`, three recovery defects were found and fixed via `firmware/main/logic/mqtt_recovery.h`:
+
+1. `queue_flush()` previously popped and discarded queued offline task events even when `esp_mqtt_client_enqueue()` returned `< 0`. It now stops on failure, keeps FIFO order, and retries after `RETRY_MS` (1 s).
+2. Live task events that failed `esp_mqtt_client_enqueue()` (e.g., silent broker loss before `MQTT_EVENT_DISCONNECTED`) were dropped instead of queued. Failed live task events are now pushed into the offline queue, and new task events wait behind them to preserve order.
+3. The post-connect hello (`fw`, `rssi`, `up`) cleared `s_hello_pending` even if enqueue failed. It now retries after `RETRY_MS` until accepted.
+
+No physical 24–72 h ESP32-S3 hardware run has been executed in this repository yet; archive real hardware artifacts (`summary.md`, `summary.json`, `metadata.json`, redacted `soak.log`) once the prototype power supply is ready.
+
+## Production hardware security requirements
+
+The current `firmware/sdkconfig.defaults` is a prototype profile: it checks the firmware's OTA signature in software but does **not** enable hardware Secure Boot, flash encryption, or NVS encryption. MQTT credentials are stored in the ESP32-S3 NVS namespace `"cart"`, so a prototype image/board is not approved for hotel deployment.
+
+The production ESP32-S3 build and partition table must enable all of the following (for the project's pinned ESP-IDF v6.1.1; verify the generated `sdkconfig` and partition table on the exact toolchain). Replace the prototype's `*_NO_SECURE_BOOT` software-only selections with the hardware Secure Boot selections:
+
+```ini
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_V2_RSA_ENABLED=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_SIGNED_APPS=y
+CONFIG_SECURE_SIGNED_ON_BOOT=y
+CONFIG_SECURE_SIGNED_ON_UPDATE=y
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+```
+
+The production partition table must include an encrypted `nvs` partition and an encrypted `nvs_keys` (`data,nvs_keys`) partition of at least 4 KiB, sized and placed according to the ESP-IDF v6.1.1 NVS-encryption requirements. With NVS encryption enabled, `nvs_flash_init()` can generate keys on-device and store them in an empty `nvs_keys` partition; if using an explicit secure-init flow, provision keys with ESP-IDF's supported APIs. Boot must fail closed if key material or encrypted-NVS initialization fails; it must never fall back to plaintext NVS. Verify that cart settings, including MQTT username/password, are unreadable from a raw flash image.
+
+**Provisioning is a one-time security operation.** On each production device, install the Secure Boot V2 verification-key digest and enable Secure Boot and flash-encryption eFuses using Espressif's production/release-mode provisioning flow. These eFuse changes are irreversible. Generate/provision NVS encryption keys through the supported ESP-IDF flow and protect the `nvs_keys` partition with flash encryption. Enter the independently provisioned per-cart MQTT credentials only after encrypted NVS is active. Perform the process on a sacrificial board first and keep production signing/encryption material in controlled offline or manufacturing systems, never in the repository or ordinary firmware artifacts.
+
+After eFuses are enabled, only correctly signed production bootloader/application images and the approved encrypted-flash/update process may be used. Do not use prototype flashing, erase, recovery, or OTA procedures on production units unless they preserve the security configuration and encrypted NVS keys. Retain the existing signed-OTA application check as a separate defense; it does not replace Secure Boot.
+
+References: [ESP-IDF v6.1.1 flash encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/flash-encryption.html), [Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/security/secure-boot-v2.html), and [NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/storage/nvs_encryption.html).
 
 ## Known limitations and next steps
 
@@ -211,8 +326,8 @@ CI runs them in the `firmware-tests` job. Drivers, BLE, Wi-Fi, MQTT and OTA need
 | 3 | Battery percentage missing (`battery: -1`) | Hardware | Replace the MAX17043 with a MAX17048 |
 | 4 | Run time per charge unknown | Measurement | Measure ACTIVE / IDLE current after item 2 |
 | 5 | Floor threshold and beacons only desk-tested | Field | HCBB22 beacons, `floor survey` and lift rides in the hotel |
-| 6 | No per-cart broker logins or ACL yet | Security | Per-cart users; only the team account may publish `ota` |
-| 7 | No Secure Boot or flash encryption | Security | Decide at the PCB stage (eFuse changes are permanent) |
-| 8 | No 24–72 h continuous run yet | Test | Run a cart for 3 days, check memory and reconnects |
+| 6 | Per-cart identity scheme (`cart-h<hotelId>-<cartId>`), ACL generator/tests, dedicated-credential enforcement & `mqtt-rotate` added; broker deployment pending | Security | Provision a unique broker identity and password for every cart, and apply generated ACLs (see [mqtt-security.md](./mqtt-security.md)) |
+| 7 | Secure Boot, flash encryption, and NVS encryption are not enabled in the prototype profile | Security | Production blocker: build and provision the ESP32-S3 with Secure Boot V2, release-mode flash encryption, encrypted NVS/`nvs_keys`, then verify raw-flash credential protection before hotel deployment |
+| 8 | 24–72 h physical hardware soak run pending (procedure, diagnostics, MQTT recovery fixes, and automated harness ready) | Test | Run `soak_test.py capture` on a provisioned ESP32-S3 for 24–72 h after item 2 and archive `summary.md` |
 | 9 | Backend side of the new contract not built | Backend | See the checklist in [mqtt-contract.md](./mqtt-contract.md) |
 | 10 | Production PCB | Hardware | Native USB only, 3.3 V regulator for 600 mA+ peaks, bulk capacitance |

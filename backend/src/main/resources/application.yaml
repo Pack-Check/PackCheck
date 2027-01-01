@@ -46,12 +46,16 @@ mqtt:
   username: ${MQTT_USERNAME}
   password: ${MQTT_PASSWORD}
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
+  legacy-topics-enabled: ${MQTT_LEGACY_TOPICS_ENABLED:false}
+  task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
 
   topics:
-    status: packcheck/v1/cart/+/status
-    task: packcheck/v1/cart/+/task
-    floor: packcheck/v1/cart/+/floor
-    mode: packcheck/v1/cart/+/mode
+    status: packcheck/v1/hotel/+/cart/+/status
+    online: packcheck/v1/hotel/+/cart/+/online
+    ota-state: packcheck/v1/hotel/+/cart/+/ota/state
+    task: packcheck/v1/hotel/+/cart/+/task
+    floor: packcheck/v1/hotel/+/cart/+/floor
+    mode: packcheck/v1/hotel/+/cart/+/mode
 
 jwt:
   secret: ${JWT_SECRET}

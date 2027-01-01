@@ -8,6 +8,8 @@
 #include "net/wifi.h"
 #include "net/ota.h"
 #include "core/clock.h"
+#include "logic/mqtt_topics.h"
+#include "logic/mqtt_recovery.h"
 #include "logic/task_id.h"
 #include "logic/task_refusal.h"
 
@@ -32,7 +34,8 @@ constexpr int KEEPALIVE_S       = 30;     // broker declares the cart dead after
 constexpr int RECONNECT_MS      = 5000;   // after a lost connection / failed attempt
 constexpr int QOS               = 1;      // delivered at least once
 constexpr uint32_t HELLO_WAIT_MS = 1500;  // after connecting: let retained mode arrive first
-constexpr int OFFLINE_QUEUE     = 16;     // task events kept while offline (RAM)
+constexpr uint32_t RETRY_MS     = 1000;   // backoff before retrying failed enqueue/hello
+constexpr std::size_t OFFLINE_QUEUE = 16; // task events kept while offline (RAM)
 const char* const ONLINE_MSG    = "{\"online\":true}";
 const char* const OFFLINE_MSG   = "{\"online\":false}";   // Last Will, sent by the broker
 const char* const GOODBYE_MSG   = "{\"online\":false,\"reason\":\"update\"}";  // before an update restart
@@ -44,14 +47,20 @@ esp_mqtt_client_handle_t s_client = nullptr;
 bool     s_started = false;
 uint32_t s_gen = UINT32_MAX;             // cart_config generation in use
 cart_config::Config s_cfg = {};
-char s_topic_status[96], s_topic_task[96], s_topic_mode[96], s_topic_online[96];
-char s_topic_ota[96], s_topic_ota_state[96];
+char s_client_id[logic::MQTT_CLIENT_SIZE];
+char s_topic_status[logic::MQTT_TOPIC_SIZE], s_topic_task[logic::MQTT_TOPIC_SIZE];
+char s_topic_mode[logic::MQTT_TOPIC_SIZE],   s_topic_online[logic::MQTT_TOPIC_SIZE];
+char s_topic_ota[logic::MQTT_TOPIC_SIZE],    s_topic_ota_state[logic::MQTT_TOPIC_SIZE];
 
 std::atomic<bool> s_connected{false};
 std::atomic<bool> s_just_connected{false};
 std::atomic<bool> s_goodbye_done{false};   // clean disconnect before an update restart
-bool     s_hello_pending = false;        // first status after connect not sent yet
-uint32_t s_connected_at = 0;
+std::atomic<uint32_t> s_connects{0};
+std::atomic<uint32_t> s_disconnects{0};
+std::atomic<uint32_t> s_enqueue_failures{0};
+std::atomic<uint32_t> s_queued{0};
+std::atomic<uint32_t> s_dropped_oldest{0};
+logic::MqttRecoveryState s_recovery = {};
 std::atomic<mqtt_link::State> s_state{mqtt_link::State::NotProvisioned};
 
 net_bus::Status s_latest = {};           // last status from the app
@@ -59,9 +68,7 @@ bool s_have_latest = false;
 
 // Task events that happened while the backend couldn't hear us.
 // Sent in order after the next connect, each with "ago" (seconds).
-struct Queued { net_bus::Status st; uint32_t at_ms; };
-Queued s_queue[OFFLINE_QUEUE];
-int    s_q_head = 0, s_q_count = 0;
+logic::OfflineQueue<net_bus::Status, OFFLINE_QUEUE> s_queue;
 char   s_last_task_status[24] = "", s_last_task_id[logic::TASK_ID_SIZE] = "";
 
 // ---------------------------------------------------------
@@ -166,8 +173,13 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
 {
     auto e = static_cast<esp_mqtt_event_handle_t>(data);
     switch ((esp_mqtt_event_id_t)id) {
-        case MQTT_EVENT_CONNECTED:
-            ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\"", s_cfg.host, s_cfg.port, s_cfg.cart_id);
+        case MQTT_EVENT_CONNECTED: {
+            uint32_t connects = ++s_connects;
+            ESP_LOGI(TAG, "CONNECTED to %s:%u as \"%s\" (connects=%lu disconnects=%lu queued=%lu)",
+                     s_cfg.host, s_cfg.port, s_client_id,
+                     (unsigned long)connects,
+                     (unsigned long)s_disconnects.load(),
+                     (unsigned long)s_queued.load());
             esp_mqtt_client_subscribe(s_client, s_topic_task, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_mode, QOS);
             esp_mqtt_client_subscribe(s_client, s_topic_ota, QOS);
@@ -175,9 +187,13 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
             s_connected = true;
             s_just_connected = true;
             break;
+        }
         case MQTT_EVENT_DISCONNECTED:
-            if (s_connected) ESP_LOGW(TAG, "DISCONNECTED: reconnecting in %d s", RECONNECT_MS / 1000);
-            s_connected = false;
+            if (s_connected.exchange(false)) {
+                uint32_t disconnects = ++s_disconnects;
+                ESP_LOGW(TAG, "DISCONNECTED: reconnecting in %d s (disconnects=%lu)",
+                         RECONNECT_MS / 1000, (unsigned long)disconnects);
+            }
             break;
         case MQTT_EVENT_DATA:
             handle_message(e);
@@ -203,9 +219,14 @@ void on_event(void*, esp_event_base_t, int32_t id, void* data)
 // ---------------------------------------------------------
 // hello: first status after a connect (+ fw, rssi, up)
 // ago  : seconds since the event (queued while offline), -1 = live
-void publish(const net_bus::Status& s, bool hello, int ago = -1)
+bool publish(const net_bus::Status& s, bool hello, int ago = -1)
 {
     cJSON* o = cJSON_CreateObject();
+    if (!o) {
+        s_enqueue_failures++;
+        ESP_LOGW(TAG, "Status JSON allocation failed");
+        return false;
+    }
     cJSON_AddStringToObject(o, "taskStatus", s.task_status);
     if (s.task_id[0]) cJSON_AddStringToObject(o, "taskId", s.task_id);
     cJSON_AddStringToObject(o, "occupancy", s.occupied ? "OCCUPIED" : "EMPTY");
@@ -222,11 +243,20 @@ void publish(const net_bus::Status& s, bool hello, int ago = -1)
     if (ago >= 0) cJSON_AddNumberToObject(o, "ago", ago);
     char* json = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
-    if (!json) return;
+    if (!json) {
+        s_enqueue_failures++;
+        ESP_LOGW(TAG, "Status JSON print failed");
+        return false;
+    }
     int id = esp_mqtt_client_enqueue(s_client, s_topic_status, json, 0, QOS, 0, true);
-    if (id < 0) ESP_LOGW(TAG, "Status not queued");
-    else        ESP_LOGI(TAG, "TX %s", json);
+    if (id < 0) {
+        s_enqueue_failures++;
+        ESP_LOGW(TAG, "Status not queued (rc=%d)", id);
+    } else {
+        ESP_LOGI(TAG, "TX %s", json);
+    }
     cJSON_free(json);
+    return id >= 0;
 }
 
 // ---------------------------------------------------------
@@ -240,26 +270,48 @@ void destroy_client()
     s_client = nullptr;
     s_started = false;
     s_connected = false;
+    s_recovery.on_disconnected();
 }
 
 void create_client()
 {
     s_cfg = cart_config::get();
-    snprintf(s_topic_status, sizeof s_topic_status, "packcheck/v1/cart/%s/status", s_cfg.cart_id);
-    snprintf(s_topic_task,   sizeof s_topic_task,   "packcheck/v1/cart/%s/task",   s_cfg.cart_id);
-    snprintf(s_topic_mode,   sizeof s_topic_mode,   "packcheck/v1/cart/%s/mode",   s_cfg.cart_id);
-    snprintf(s_topic_online, sizeof s_topic_online, "packcheck/v1/cart/%s/online", s_cfg.cart_id);
-    snprintf(s_topic_ota, sizeof s_topic_ota, "packcheck/v1/cart/%s/ota", s_cfg.cart_id);
-    snprintf(s_topic_ota_state, sizeof s_topic_ota_state, "packcheck/v1/cart/%s/ota/state", s_cfg.cart_id);
+    if (!cart_config::valid_hotel_id(s_cfg.hotel_id)) {
+        ESP_LOGE(TAG, "Hotel ID missing or invalid; unique MQTT identity cannot be verified; MQTT client not started");
+        return;
+    }
+    if (!cart_config::valid_mqtt_username(s_cfg.hotel_id, s_cfg.cart_id, s_cfg.user)) {
+        ESP_LOGE(TAG, "Invalid MQTT username; expected cart-h%s-%s; MQTT client not started",
+                 s_cfg.hotel_id, s_cfg.cart_id);
+        return;
+    }
+    if (!cart_config::valid_mqtt_password(s_cfg.pass)) {
+        ESP_LOGE(TAG, "MQTT password missing or too short (min %u chars); MQTT client not started",
+                 (unsigned)logic::MQTT_PASS_MIN_LEN);
+        return;
+    }
+
+    bool topics_ok =
+        logic::build_cart_topic(s_topic_status, sizeof s_topic_status, s_cfg.hotel_id, s_cfg.cart_id, "status") &&
+        logic::build_cart_topic(s_topic_task,   sizeof s_topic_task,   s_cfg.hotel_id, s_cfg.cart_id, "task") &&
+        logic::build_cart_topic(s_topic_mode,   sizeof s_topic_mode,   s_cfg.hotel_id, s_cfg.cart_id, "mode") &&
+        logic::build_cart_topic(s_topic_online, sizeof s_topic_online, s_cfg.hotel_id, s_cfg.cart_id, "online") &&
+        logic::build_cart_topic(s_topic_ota,    sizeof s_topic_ota,    s_cfg.hotel_id, s_cfg.cart_id, "ota") &&
+        logic::build_cart_topic(s_topic_ota_state, sizeof s_topic_ota_state, s_cfg.hotel_id, s_cfg.cart_id, "ota/state") &&
+        logic::build_mqtt_client_id(s_client_id, sizeof s_client_id, s_cfg.hotel_id, s_cfg.cart_id);
+    if (!topics_ok) {
+        ESP_LOGE(TAG, "Invalid hotel_id/cart_id configuration; MQTT client not started");
+        return;
+    }
 
     esp_mqtt_client_config_t m = {};
     m.broker.address.hostname  = s_cfg.host;
     m.broker.address.port      = s_cfg.port;
     m.broker.address.transport = MQTT_TRANSPORT_OVER_SSL;
     m.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;   // verify the broker
-    m.credentials.client_id    = s_cfg.cart_id;     // unique per cart
-    m.credentials.username     = s_cfg.user[0] ? s_cfg.user : nullptr;
-    m.credentials.authentication.password = s_cfg.pass[0] ? s_cfg.pass : nullptr;
+    m.credentials.client_id    = s_client_id;
+    m.credentials.username     = s_cfg.user;
+    m.credentials.authentication.password = s_cfg.pass;
     m.session.keepalive        = KEEPALIVE_S;
     m.session.last_will.topic  = s_topic_online;   // broker announces us offline
     m.session.last_will.msg    = OFFLINE_MSG;
@@ -270,8 +322,8 @@ void create_client()
     s_client = esp_mqtt_client_init(&m);
     if (!s_client) { ESP_LOGE(TAG, "Client init failed"); return; }
     esp_mqtt_client_register_event(s_client, MQTT_EVENT_ANY, on_event, nullptr);
-    ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/cart/%s/...",
-             s_cfg.host, s_cfg.port, s_cfg.cart_id);
+    ESP_LOGI(TAG, "Broker %s:%u, topics packcheck/v1/hotel/%s/cart/%s/...",
+             s_cfg.host, s_cfg.port, s_cfg.hotel_id, s_cfg.cart_id);
 }
 
 // ---------------------------------------------------------
@@ -282,10 +334,12 @@ void create_client()
 // after the reconnect already carries their current value.
 bool is_task_event(const net_bus::Status& s)
 {
-    if (!s_have_latest) return s.refused[0];          // first status after boot: not an event
-    return s.refused[0] ||
-           strcmp(s.task_status, s_last_task_status) != 0 ||
-           strcmp(s.task_id, s_last_task_id) != 0;
+    return logic::is_task_event(s_have_latest,
+                                s_last_task_status,
+                                s_last_task_id,
+                                s.task_status,
+                                s.task_id,
+                                s.refused);
 }
 
 void remember_task(const net_bus::Status& s)
@@ -296,26 +350,33 @@ void remember_task(const net_bus::Status& s)
 
 void queue_push(const net_bus::Status& s)
 {
-    if (s_q_count == OFFLINE_QUEUE) {                  // full: drop the oldest
-        s_q_head = (s_q_head + 1) % OFFLINE_QUEUE;
-        s_q_count--;
+    if (s_queue.push(s, clock_ms::now())) {
+        s_dropped_oldest++;
         ESP_LOGW(TAG, "Offline queue full: oldest event dropped");
     }
-    s_queue[(s_q_head + s_q_count) % OFFLINE_QUEUE] = { s, clock_ms::now() };
-    s_q_count++;
-    ESP_LOGI(TAG, "Offline: kept %s%s%s (%d queued)", s.task_status,
-             s.refused[0] ? " refused " : "", s.refused, s_q_count);
+    s_queued = static_cast<uint32_t>(s_queue.size());
+    ESP_LOGI(TAG, "Offline: kept %s%s%s (%u queued)", s.task_status,
+             s.refused[0] ? " refused " : "", s.refused, (unsigned)s_queue.size());
 }
 
-void queue_flush()
+bool queue_flush()
 {
-    if (s_q_count) ESP_LOGI(TAG, "Sending %d event(s) from while offline", s_q_count);
-    while (s_q_count) {
-        const Queued& q = s_queue[s_q_head];
-        publish(q.st, false, (int)((clock_ms::now() - q.at_ms) / 1000));
-        s_q_head = (s_q_head + 1) % OFFLINE_QUEUE;
-        s_q_count--;
+    if (!s_queue.empty()) {
+        ESP_LOGI(TAG, "Sending %u event(s) from while offline", (unsigned)s_queue.size());
     }
+    while (!s_queue.empty()) {
+        const auto& q = s_queue.front();
+        if (!publish(q.item, false, logic::ago_seconds(clock_ms::now(), q.at_ms))) {
+            s_recovery.on_enqueue_failed(clock_ms::now());
+            ESP_LOGW(TAG, "Offline flush paused: %u event(s) remain queued (retry in %lu ms)",
+                     (unsigned)s_queue.size(), (unsigned long)RETRY_MS);
+            return false;
+        }
+        s_queue.pop();
+        s_queued = static_cast<uint32_t>(s_queue.size());
+    }
+    s_recovery.on_flush_succeeded();
+    return true;
 }
 
 } // namespace
@@ -334,10 +395,18 @@ void update()
         // ID must not report them. Broker/login changes keep the queue.
         // (First provisioning: old ID "" -> events are this cart's: kept.)
         const cart_config::Config next = cart_config::get();
-        if (s_cfg.cart_id[0] && strcmp(s_cfg.cart_id, next.cart_id) != 0 && s_q_count) {
-            ESP_LOGW(TAG, "Cart ID changed (%s -> %s): %d offline event(s) dropped",
-                     s_cfg.cart_id, next.cart_id[0] ? next.cart_id : "none", s_q_count);
-            s_q_head = s_q_count = 0;
+        if (s_cfg.cart_id[0] &&
+                (strcmp(s_cfg.cart_id, next.cart_id) != 0 ||
+                 strcmp(s_cfg.hotel_id, next.hotel_id) != 0) &&
+                !s_queue.empty()) {
+            ESP_LOGW(TAG, "Cart namespace changed (%s/%s -> %s/%s): %u offline event(s) dropped",
+                     s_cfg.hotel_id[0] ? s_cfg.hotel_id : "-",
+                     s_cfg.cart_id,
+                     next.hotel_id[0] ? next.hotel_id : "-",
+                     next.cart_id[0] ? next.cart_id : "none",
+                     (unsigned)s_queue.size());
+            s_queue.clear();
+            s_queued = 0;
         }
         destroy_client();
         if (cart_config::provisioned()) create_client();
@@ -352,27 +421,35 @@ void update()
             ESP_LOGI(TAG, "Wi-Fi up: connecting to the broker");
         }
     } else if (s_client && s_started && !wifi_ok) {
+        bool was_connected = s_connected.exchange(false);
         esp_mqtt_client_stop(s_client);
         s_started = false;
         s_connected = false;
-        s_hello_pending = false;
+        s_recovery.on_disconnected();
+        if (was_connected) s_disconnects++;
         ESP_LOGW(TAG, "Wi-Fi down: MQTT paused until Wi-Fi is back");
     }
 
+    uint32_t now_ms = clock_ms::now();
     if (s_just_connected.exchange(false)) {
-        s_hello_pending = true;               // wait for a retained mode first
-        s_connected_at = clock_ms::now();
+        s_recovery.on_connected(now_ms);      // wait for a retained mode first
     }
-    if (!s_connected) s_hello_pending = false;
+    if (!s_connected) s_recovery.on_disconnected();
 
-    // Status from the app: send if connected (and hello done). Otherwise
-    // keep the newest, and queue task events so none is lost.
+    // Status from the app: send if connected (and hello done and queue empty).
+    // Otherwise keep the newest, and queue task events so none is lost.
     net_bus::Status st;
     while (net_bus::next_status(st)) {
-        bool live = s_connected && !s_hello_pending;
+        bool live = s_recovery.can_publish_live(s_connected, s_queue.size());
         bool event = is_task_event(st);
-        if (live)            publish(st, false);
-        else if (event)      queue_push(st);
+        if (live) {
+            if (!publish(st, false) && event) {
+                queue_push(st);
+                s_recovery.on_enqueue_failed(clock_ms::now());
+            }
+        } else if (event) {
+            queue_push(st);
+        }
         char prev_task_id[logic::TASK_ID_SIZE];
         snprintf(prev_task_id, sizeof prev_task_id, "%s",
                  s_have_latest ? s_latest.task_id : "");
@@ -408,10 +485,16 @@ void update()
         }
     }
 
-    if (s_hello_pending && clock_ms::elapsed(s_connected_at, HELLO_WAIT_MS)) {
-        s_hello_pending = false;
+    now_ms = clock_ms::now();
+    if (s_recovery.flush_due(s_connected, s_queue.size(), now_ms, HELLO_WAIT_MS, RETRY_MS)) {
         queue_flush();                                 // what happened while offline, in order
-        if (s_have_latest) publish(s_latest, true);   // then the current status + fw/rssi/up
+    }
+    if (s_recovery.hello_due(s_connected, s_queue.size(), clock_ms::now(), HELLO_WAIT_MS, RETRY_MS)) {
+        if (s_have_latest && publish(s_latest, true)) {
+            s_recovery.on_hello_sent();                // current status + fw/rssi/up delivered
+        } else {
+            s_recovery.on_enqueue_failed(clock_ms::now());
+        }
     }
 
     State now = !s_client   ? State::NotProvisioned
@@ -424,6 +507,16 @@ void update()
 State state()     { return s_state; }
 bool  goodbye_done() { return s_goodbye_done; }
 bool  connected() { return s_connected; }
+Stats stats()
+{
+    return {
+        s_connects.load(),
+        s_disconnects.load(),
+        s_enqueue_failures.load(),
+        s_queued.load(),
+        s_dropped_oldest.load(),
+    };
+}
 
 const char* name(State s)
 {

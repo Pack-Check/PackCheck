@@ -2,17 +2,15 @@
 
 ## Reporting a vulnerability
 
-This is a private repository for PackCheck code owners. Report suspected
-vulnerabilities through the repository's **Issues** tab using the
-**Security vulnerability report** template. Do not use pull requests to report
-vulnerabilities.
+This repository is public. Do not disclose vulnerability details in public
+issues or pull requests. GitHub private vulnerability reporting is currently
+disabled for this repository. Until it is enabled, contact maintainers through
+a private channel they provide; do not include passwords, tokens, personal
+information, or live customer data in public reports.
 
-Issues in a private repository are visible to people with access to that
-repository; GitHub does not provide separate issue visibility for code owners.
-Keep repository access limited to the intended code owners. Do not include
-passwords, tokens, personal information, or live customer data. Include enough
-technical detail for authorized code owners to investigate safely, and use
-test data and non-production environments when sharing reproduction steps.
+Repository maintainers should enable GitHub private vulnerability reporting
+before inviting public security reports. Share technical details, reproduction
+steps, and test data only through a private reporting channel.
 
 ## Supported versions
 

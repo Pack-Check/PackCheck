@@ -147,7 +147,7 @@ network on a phone.
 
 ## MQTT Topics
 
-All topics are `packcheck/v1/cart/{id}/...`, QoS 1. Full contract with payloads:
+All topics are `packcheck/v1/hotel/{hotelId}/cart/{id}/...`, QoS 1. Full contract with payloads:
 [`documentation/mqtt-contract.md`](documentation/mqtt-contract.md).
 
 | Topic | Direction | Retain | Payload |
@@ -170,7 +170,7 @@ Since firmware v0.15 the cart detects its floor itself (BLE beacons) and sends
 |---|---|---|---|
 | GET | `/health` | Public | Health check |
 | POST | `/admin/login` | Public | Admin JWT login |
-| POST | `/bellboy-head/register` | Public | Register bellboy head |
+| POST | `/bellboy-head/register` | ADMIN | Register bellboy head |
 | POST | `/bellboy-head/login` | Public | Bellboy head JWT login |
 | GET | `/packcheck/configuration` | Public | Hotel configuration |
 | POST | `/packcheck/carts` | ADMIN | Register a cart |
@@ -203,13 +203,13 @@ cd backend
 ./mvnw test
 ```
 
-The GitHub Actions CI workflow runs these checks and builds the ESP32-S3
-firmware with ESP-IDF v6.1.1 on pushes to `main`. On pull requests, the frontend, backend, and
-firmware checks run without waiting for review, while the aggregate `All CI
-checks` job remains failed until at least one designated reviewer other than
-the PR author approves the latest commit. Firmware is build-checked (with a
-throwaway CI signing key; the image is not published) because the repository
-does not currently include hardware-independent firmware unit tests.
+On pull requests, GitHub Actions validates test locations and runs the complete
+test suite for each affected component. Firmware checks include recursively
+discovered host C++ tests and Python tests under `firmware/test/`; its ESP-IDF
+build runs when firmware files change and uses a throwaway signing key. A CI
+run held for maintainer approval has no result until approved and completed.
+The `main` branch ruleset requires a code owner review and approval of the
+latest push. Firmware images are not published.
 
 ---
 

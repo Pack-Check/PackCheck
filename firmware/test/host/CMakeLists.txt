@@ -11,14 +11,10 @@ project(packcheck_firmware_host_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(firmware_host_tests
-    main.cpp
-    test_top_n.cpp
-    test_floor_rule.cpp
-    test_calibration_rule.cpp
-    test_occupancy_rule.cpp
-    test_task_id.cpp
+file(GLOB_RECURSE FIRMWARE_HOST_TEST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
+add_executable(firmware_host_tests ${FIRMWARE_HOST_TEST_SOURCES})
 # The same headers the firmware compiles ("logic/....h")
 target_include_directories(firmware_host_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../main)
 if(MSVC)

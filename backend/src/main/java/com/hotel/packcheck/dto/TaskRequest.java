@@ -8,6 +8,7 @@ public class TaskRequest {
     private int requestedFloor;
     private String requestedRoom;
     private TaskType taskType;
+    private String taskId;
 
     public String getCartId() {
         return cartId;
@@ -39,5 +40,13 @@ public class TaskRequest {
 
     public void setTaskType(TaskType taskType) {
         this.taskType = taskType;
+    }
+
+    public String getTaskId() {
+        return taskId;
+    }
+
+    public void setTaskId(String taskId) {
+        this.taskId = taskId;
     }
 }

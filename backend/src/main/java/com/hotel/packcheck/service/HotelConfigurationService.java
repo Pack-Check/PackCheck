@@ -85,6 +85,21 @@ public class HotelConfigurationService {
                 savedHotel.getPostalCode()
         );
     }
+    @Transactional(readOnly = true)
+    public HotelConfigurationResponse getHotelDetails(Long hotelId) {
+
+        Hotel hotel = hotelService.getHotelById(hotelId);
+
+        return new HotelConfigurationResponse(
+                hotel.getHotelId(),
+                hotel.getHotelName(),
+                hotel.getCountry(),
+                hotel.getState(),
+                hotel.getCity(),
+                hotel.getPostalCode()
+        );
+    }
+
     @Transactional
     public HotelConfigurationResponse updateHotelDetails(
             Long hotelId,
