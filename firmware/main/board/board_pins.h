@@ -25,10 +25,18 @@
 namespace pins {
 
 // ---------------------------------------------------------
-// SECTION: I2C bus (VL53L0X x2, MPU6050, MAX17043)
+// SECTION: I2C bus (VL53L0X x2, MPU6050)
 // ---------------------------------------------------------
 constexpr gpio_num_t I2C_SDA        = GPIO_NUM_1;
 constexpr gpio_num_t I2C_SCL        = GPIO_NUM_2;
+
+// ---------------------------------------------------------
+// SECTION: Second I2C bus, fuel gauge only (MAX17048)
+//   On the shared bus the gauge module made the MPU6050 disappear.
+//   The module's VCC must be on 3.3 V: it feeds this bus's pull-ups.
+// ---------------------------------------------------------
+constexpr gpio_num_t GAUGE_SDA      = GPIO_NUM_40;
+constexpr gpio_num_t GAUGE_SCL      = GPIO_NUM_41;
 
 // ---------------------------------------------------------
 // SECTION: TOF sensor shutdown lines (used to assign addresses)

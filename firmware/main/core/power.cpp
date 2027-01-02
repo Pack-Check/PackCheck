@@ -38,7 +38,8 @@ constexpr WakePin WAKE_PINS[] = {
 
 // Every pin whose level must survive light sleep
 constexpr gpio_num_t HOLD_PINS[] = {
-    pins::I2C_SDA, pins::I2C_SCL, pins::TOF1_XSHUT, pins::TOF2_XSHUT,
+    pins::I2C_SDA, pins::I2C_SCL, pins::GAUGE_SDA, pins::GAUGE_SCL,
+    pins::TOF1_XSHUT, pins::TOF2_XSHUT,
     pins::BTN_ACCEPT, pins::BTN_WIFI_SETUP, pins::BTN_DISPLAY_WAKE,
     pins::BTN_CALIBRATION, pins::BTN_CALIBRATION_PG,
     pins::BUZZER, pins::DISPLAY_POWER,

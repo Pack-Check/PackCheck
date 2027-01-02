@@ -1,6 +1,6 @@
 /* =========================================================
  * Module  : i2c_bus (driver)
- * Purpose : Shared I2C bus. See i2c_bus.h.
+ * Purpose : Sensor and fuel gauge I2C buses. See i2c_bus.h.
  * ========================================================= */
 #include "drivers/i2c_bus.h"
 #include "board/board_pins.h"
@@ -16,8 +16,38 @@ namespace {
 
 constexpr uint32_t BUS_SPEED_HZ = 300000;   // v1 used 300 kHz
 constexpr int      TIMEOUT_MS   = 50;
+constexpr uint8_t  GAUGE_ADDRESS = 0x36;
 
-i2c_master_bus_handle_t s_bus = nullptr;
+i2c_master_bus_handle_t s_bus = nullptr;         // sensors
+i2c_master_bus_handle_t s_gauge_bus = nullptr;   // fuel gauge
+
+i2c_master_bus_handle_t handle(i2c_bus::Bus bus)
+{
+    return bus == i2c_bus::Bus::Gauge ? s_gauge_bus : s_bus;
+}
+
+// nullptr on failure
+i2c_master_bus_handle_t create_bus(const char* name, i2c_port_num_t port,
+                                   gpio_num_t sda, gpio_num_t scl)
+{
+    i2c_master_bus_config_t cfg = {};
+    cfg.i2c_port                     = port;
+    cfg.sda_io_num                   = sda;
+    cfg.scl_io_num                   = scl;
+    cfg.clk_source                   = I2C_CLK_SRC_DEFAULT;
+    cfg.glitch_ignore_cnt            = 7;
+    cfg.flags.enable_internal_pullup = true;   // modules also have their own
+
+    i2c_master_bus_handle_t bus = nullptr;
+    esp_err_t err = i2c_new_master_bus(&cfg, &bus);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s bus init failed: %s", name, esp_err_to_name(err));
+        return nullptr;
+    }
+    ESP_LOGI(TAG, "%s bus ready (SDA=%d SCL=%d, %lu kHz)", name, (int)sda, (int)scl,
+             (unsigned long)(BUS_SPEED_HZ / 1000));
+    return bus;
+}
 
 // ---------------------------------------------------------
 // SECTION: TOF shutdown lines
@@ -41,7 +71,7 @@ const char* guess_device(uint8_t addr)
     switch (addr) {
         case 0x68: return "MPU6050";
         case 0x69: return "MPU6050 (AD0 high)";
-        case 0x36: return "MAX17043 fuel gauge";
+        case GAUGE_ADDRESS: return "fuel gauge (must be on the gauge bus)";
         case 0x29: return "VL53L0X (default address)";
         case 0x30: return "VL53L0X (TOF1 re-addressed)";
         default:   return "unknown";
@@ -60,29 +90,15 @@ bool init()
     hold_tofs_in_shutdown();
     vTaskDelay(pdMS_TO_TICKS(10));   // one-time, at boot only
 
-    i2c_master_bus_config_t cfg = {};
-    cfg.i2c_port                     = I2C_NUM_0;
-    cfg.sda_io_num                   = pins::I2C_SDA;
-    cfg.scl_io_num                   = pins::I2C_SCL;
-    cfg.clk_source                   = I2C_CLK_SRC_DEFAULT;
-    cfg.glitch_ignore_cnt            = 7;
-    cfg.flags.enable_internal_pullup = true;   // modules also have their own
-
-    esp_err_t err = i2c_new_master_bus(&cfg, &s_bus);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Bus init failed: %s", esp_err_to_name(err));
-        s_bus = nullptr;
-        return false;
-    }
-    ESP_LOGI(TAG, "Bus ready (SDA=%d SCL=%d, %lu kHz)",
-             (int)pins::I2C_SDA, (int)pins::I2C_SCL,
-             (unsigned long)(BUS_SPEED_HZ / 1000));
-    return true;
+    s_bus = create_bus("Sensor", I2C_NUM_0, pins::I2C_SDA, pins::I2C_SCL);
+    s_gauge_bus = create_bus("Gauge", I2C_NUM_1, pins::GAUGE_SDA, pins::GAUGE_SCL);
+    return s_bus != nullptr;
 }
 
-i2c_master_dev_handle_t add_device(uint8_t address)
+i2c_master_dev_handle_t add_device(uint8_t address, Bus bus)
 {
-    if (!s_bus) return nullptr;
+    i2c_master_bus_handle_t b = handle(bus);
+    if (!b) return nullptr;
 
     i2c_device_config_t dev = {};
     dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
@@ -90,7 +106,7 @@ i2c_master_dev_handle_t add_device(uint8_t address)
     dev.scl_speed_hz    = BUS_SPEED_HZ;
 
     i2c_master_dev_handle_t h = nullptr;
-    if (i2c_master_bus_add_device(s_bus, &dev, &h) != ESP_OK) {
+    if (i2c_master_bus_add_device(b, &dev, &h) != ESP_OK) {
         ESP_LOGE(TAG, "add_device 0x%02X failed", address);
         return nullptr;
     }
@@ -102,9 +118,10 @@ void remove_device(i2c_master_dev_handle_t dev)
     if (dev) i2c_master_bus_rm_device(dev);
 }
 
-bool probe(uint8_t address)
+bool probe(uint8_t address, Bus bus)
 {
-    return s_bus && i2c_master_probe(s_bus, address, TIMEOUT_MS) == ESP_OK;
+    i2c_master_bus_handle_t b = handle(bus);
+    return b && i2c_master_probe(b, address, TIMEOUT_MS) == ESP_OK;
 }
 
 // ---------------------------------------------------------
@@ -112,6 +129,12 @@ bool probe(uint8_t address)
 // ---------------------------------------------------------
 void scan_and_log()
 {
+    if (probe(GAUGE_ADDRESS, Bus::Gauge))
+        ESP_LOGI(TAG, "Gauge bus: found 0x%02X  fuel gauge", GAUGE_ADDRESS);
+    else
+        ESP_LOGW(TAG, "Gauge bus: fuel gauge not found (SDA=%d SCL=%d)",
+                 (int)pins::GAUGE_SDA, (int)pins::GAUGE_SCL);
+
     if (!s_bus) return;
     int found = 0;
     for (uint8_t a = 0x08; a < 0x78; ++a) {
@@ -121,9 +144,9 @@ void scan_and_log()
         }
     }
     if (found == 0) {
-        ESP_LOGW(TAG, "  no devices found: check SDA/SCL wiring, power and GND");
+        ESP_LOGW(TAG, "Sensor bus: no devices found: check SDA/SCL wiring, power and GND");
     } else {
-        ESP_LOGI(TAG, "Scan done: %d device(s)", found);
+        ESP_LOGI(TAG, "Sensor bus scan done: %d device(s)", found);
     }
 }
 
