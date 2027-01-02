@@ -54,7 +54,7 @@ mqtt:
   password: ${MQTT_PASSWORD}
   # The broker keeps this client's session for 1 h. Every running backend needs its own ID.
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
-  task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
+  task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:10000}
 
 jwt:
   secret: ${JWT_SECRET}

@@ -39,8 +39,8 @@ public class MqttConnection implements MqttCallback, SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(MqttConnection.class);
 
     static final long SESSION_EXPIRY_SECONDS = 3600L;
-    static final int MAX_SUBSCRIBE_ATTEMPTS = 3;
-    static final long SUBSCRIBE_RETRY_DELAY_SECONDS = 2L;
+    private static final long FIRST_SUBSCRIBE_RETRY_SECONDS = 2L;
+    private static final long MAX_SUBSCRIBE_RETRY_SECONDS = 60L;
 
     private static final int QOS = 1;
     private static final int FIRST_ERROR_REASON_CODE = 0x80;
@@ -258,19 +258,23 @@ public class MqttConnection implements MqttCallback, SmartLifecycle {
 
         try {
             subscribe(topic);
+            log.info("Subscribed to {}.", topic);
         } catch (MqttException exception) {
-            if (attempt >= MAX_SUBSCRIBE_ATTEMPTS) {
-                log.error("Giving up on MQTT topic '{}' after {} failed attempts: {}",
-                        topic, attempt, exception.toString());
+            if (connection != connectionNumber.get()) {
                 return;
             }
-            log.warn("Subscribing to MQTT topic '{}' failed (attempt {}): {}",
-                    topic, attempt, exception.toString());
-            schedule(
-                    () -> subscribeOrRetry(topic, connection, attempt + 1),
-                    SUBSCRIBE_RETRY_DELAY_SECONDS
-            );
+            // Never give up: without its subscriptions the backend hears no cart
+            long delaySeconds = retryDelaySeconds(attempt);
+            log.warn("Subscribing to MQTT topic '{}' failed (attempt {}), next try in {} s: {}",
+                    topic, attempt, delaySeconds, exception.toString());
+            schedule(() -> subscribeOrRetry(topic, connection, attempt + 1), delaySeconds);
         }
+    }
+
+    /** 2, 4, 8, 16, 32, then 60 seconds. */
+    static long retryDelaySeconds(int attempt) {
+        int doublings = Math.min(attempt - 1, 5);
+        return Math.min(FIRST_SUBSCRIBE_RETRY_SECONDS << doublings, MAX_SUBSCRIBE_RETRY_SECONDS);
     }
 
     private void schedule(Runnable task, long delaySeconds) {

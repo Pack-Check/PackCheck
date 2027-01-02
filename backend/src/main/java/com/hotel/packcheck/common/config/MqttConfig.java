@@ -15,5 +15,6 @@ public class MqttConfig {
     private String username;
     private String password;
     private String clientId;
-    private long taskAckTimeoutMs = 3000L;
+    /** How long to wait for a cart to answer a new task. */
+    private long taskAckTimeoutMs = 10_000L;
 }

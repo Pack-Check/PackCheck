@@ -1,278 +1,140 @@
 package com.hotel.packcheck.dispatch.service;
 
-import com.hotel.packcheck.dispatch.dto.TaskRequest;
 import com.hotel.packcheck.cart.domain.Cart;
-import com.hotel.packcheck.hotel.domain.Hotel;
-import com.hotel.packcheck.cart.domain.CartMode;
+import com.hotel.packcheck.cart.service.CartService;
+import com.hotel.packcheck.common.config.MqttConfig;
+import com.hotel.packcheck.dispatch.domain.CartRequest;
+import com.hotel.packcheck.dispatch.domain.FailureReason;
+import com.hotel.packcheck.dispatch.domain.RequestStatus;
 import com.hotel.packcheck.dispatch.domain.TaskType;
+import com.hotel.packcheck.dispatch.dto.TaskRequest;
 import com.hotel.packcheck.dispatch.exception.TaskRejectedException;
+import com.hotel.packcheck.hotel.domain.Hotel;
 import com.hotel.packcheck.telemetry.mqtt.MqttService;
-import com.hotel.packcheck.cart.domain.CartRepository;
+import com.hotel.packcheck.telemetry.state.CartStateStore;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.ArgumentMatchers;
-import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/**
- * Validates that TaskService enforces cart ownership per hotel and prevents
- * dispatching carts that are not registered to the requesting hotel.
- */
+/** Input checks and the details the flow test does not reach. */
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTest {
 
     @Mock
-    private CartRepository cartRepository;
-
+    private CartService cartService;
+    @Mock
+    private CartRequestStore store;
+    @Mock
+    private CartRequestWatchdog watchdog;
     @Mock
     private MqttService mqttService;
 
-    private TaskService taskService() {
-        return new TaskService(mqttService, cartRepository);
-    }
+    private final CartAnswers answers = new CartAnswers();
+    private TaskService service;
+    private Hotel hotel;
 
-    private static Hotel hotel(long id) {
-        Hotel hotel = new Hotel();
-        hotel.setHotelId(id);
-        hotel.setHotelName("Test Hotel");
-        return hotel;
-    }
+    @BeforeEach
+    void setUp() {
+        MqttConfig config = new MqttConfig();
+        config.setTaskAckTimeoutMs(50L);
+        service = new TaskService(
+                cartService, new CartStateStore(), store, watchdog, answers, mqttService, config);
 
-    private static Cart cart(String cartId, long hotelId) {
+        hotel = new Hotel();
+        hotel.setHotelId(42L);
         Cart cart = new Cart();
-        cart.setCartId(cartId);
-        Hotel hotel = hotel(hotelId);
+        cart.setCartId("Crt-10");
+        cart.setCanonicalCartId("CRT-10");
         cart.setHotel(hotel);
-        return cart;
-    }
-
-    private static TaskRequest request(String cartId, int floor, String room, TaskType taskType) {
-        TaskRequest request = new TaskRequest();
-        request.setCartId(cartId);
-        request.setRequestedFloor(floor);
-        request.setRequestedRoom(room);
-        request.setTaskType(taskType);
-        return request;
+        lenient().when(cartService.findCartInHotel("crt-10", 42L)).thenReturn(Optional.of(cart));
+        lenient().when(store.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     @Test
-    void dispatchesWhenCartBelongsToHotel() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-        Cart cart = cart("CRT-10", 42L);
+    void createsATaskIdAndUsesTheRegisteredCartId() {
+        doAnswer(invocation -> {
+            answers.received("CRT-10", invocation.getArgument(4), null);
+            return null;
+        }).when(mqttService).publishTask(anyString(), anyInt(), anyString(), anyString(), anyString());
 
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
-                .thenReturn(Optional.of(cart));
+        service.sendTaskRequest(request(" 215 "), hotel);
 
-        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
-
-        service.sendTaskRequest(req, hotel);
-
-        verify(cartRepository).findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L);
-        ArgumentCaptor<String> taskIdCaptor = ArgumentCaptor.forClass(String.class);
-        InOrder inOrder = inOrder(mqttService, cartRepository);
-        inOrder.verify(mqttService).dispatchTaskRequest(
-                ArgumentMatchers.eq("CRT-10"),
-                ArgumentMatchers.eq(3),
-                ArgumentMatchers.eq("Room 301"),
-                ArgumentMatchers.eq(TaskType.CHECK_IN),
-                taskIdCaptor.capture()
-        );
-        String generatedTaskId = taskIdCaptor.getValue();
-        assertNotNull(generatedTaskId);
-        assertFalse(generatedTaskId.isBlank());
-        assertTrue(generatedTaskId.length() <= MqttService.MAX_TASK_ID_LENGTH);
+        ArgumentCaptor<String> taskId = ArgumentCaptor.forClass(String.class);
+        verify(mqttService).publishTask(eq("Crt-10"), eq(3), eq("215"), eq("CHECK_IN"), taskId.capture());
+        assertTrue(!taskId.getValue().isBlank()
+                && taskId.getValue().length() <= MqttService.MAX_TASK_ID_LENGTH);
+        verify(watchdog).requestStarted();
     }
 
     @Test
-    void dispatchesUsingCanonicalCartIdAndPreservesRegisteredCartId() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-        Cart cart = cart("CRT-10", 42L);
+    void answerInTheLastMomentCounts() {
+        // The wait is over, but the cart's answer was saved a moment earlier
+        when(store.failIfStill(any(), eq(RequestStatus.SENT), eq(FailureReason.NO_ANSWER), any()))
+                .thenReturn(false);
 
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
-                .thenReturn(Optional.of(cart));
-
-        TaskRequest req = request(" crt-10 ", 3, "Room 301", TaskType.CHECK_IN);
-        req.setTaskId("custom-task-42");
-
-        service.sendTaskRequest(req, hotel);
-
-        verify(cartRepository).findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L);
-        verify(mqttService).dispatchTaskRequest(
-                "CRT-10",
-                3,
-                "Room 301",
-                TaskType.CHECK_IN,
-                "custom-task-42"
-        );
+        assertDoesNotThrow(() -> service.sendTaskRequest(request("215"), hotel));
+        verify(mqttService, never()).publishCancel(anyString(), anyString());
     }
 
     @Test
-    void rejectsMaintenanceCartBeforePublishingToMqtt() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-        Cart cart = cart("CRT-10", 42L);
-        cart.setMode(CartMode.MAINTENANCE);
+    void taskIdCannotBeUsedTwice() {
+        when(store.isTaskIdUsed(42L, "T-1")).thenReturn(true);
+        TaskRequest request = request("215");
+        request.setTaskId(" T-1 ");
 
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
-                .thenReturn(Optional.of(cart));
+        TaskRejectedException exception = assertThrows(TaskRejectedException.class,
+                () -> service.sendTaskRequest(request, hotel));
 
-        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
-
-        TaskRejectedException ex = assertThrows(
-                TaskRejectedException.class,
-                () -> service.sendTaskRequest(req, hotel)
-        );
-
-        assertEquals("MAINTENANCE", ex.getReason());
-        assertTrue(ex.getMessage().contains("maintenance mode"));
+        assertEquals("DUPLICATE_TASK", exception.getReason());
+        verify(store, never()).save(any(CartRequest.class));
         verifyNoInteractions(mqttService);
     }
 
     @Test
-    void dispatchesWhenCartReturnsFromMaintenanceToActiveMode() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-        Cart cart = cart("CRT-10", 42L);
-        cart.setMode(CartMode.MAINTENANCE);
-        cart.setMode(CartMode.ACTIVE);
+    void invalidInputIsNeitherSavedNorSent() {
+        TaskRequest otherCart = request("215");
+        otherCart.setCartId("CRT-99");
+        TaskRequest noType = request("215");
+        noType.setTaskType(null);
+        TaskRequest longId = request("215");
+        longId.setTaskId("x".repeat(MqttService.MAX_TASK_ID_LENGTH + 1));
 
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
-                .thenReturn(Optional.of(cart));
+        for (TaskRequest invalid : new TaskRequest[]{
+                null, otherCart, noType, longId, request(null), request("12045")}) {
+            assertThrows(IllegalArgumentException.class, () -> service.sendTaskRequest(invalid, hotel));
+        }
+        assertThrows(IllegalArgumentException.class, () -> service.sendTaskRequest(request("215"), null));
 
-        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
-        req.setTaskId("task-active-again");
-
-        service.sendTaskRequest(req, hotel);
-
-        verify(mqttService).dispatchTaskRequest(
-                "CRT-10",
-                3,
-                "Room 301",
-                TaskType.CHECK_IN,
-                "task-active-again"
-        );
+        verify(store, never()).save(any(CartRequest.class));
+        verifyNoInteractions(mqttService);
     }
 
-    @Test
-    void propagatesTaskRejectedExceptionWhenBusyCartRefusesAssignment() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-        Cart cart = cart("CRT-10", 42L);
-
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
-                .thenReturn(Optional.of(cart));
-        doThrow(new TaskRejectedException("Cart CRT-10 rejected the task because it is busy.", "BUSY", "task-1"))
-                .when(mqttService).dispatchTaskRequest(
-                        ArgumentMatchers.eq("CRT-10"),
-                        ArgumentMatchers.eq(3),
-                        ArgumentMatchers.eq("Room 301"),
-                        ArgumentMatchers.eq(TaskType.CHECK_IN),
-                        ArgumentMatchers.anyString()
-                );
-
-        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
-
-        TaskRejectedException ex = assertThrows(
-                TaskRejectedException.class,
-                () -> service.sendTaskRequest(req, hotel)
-        );
-        assertEquals("BUSY", ex.getReason());
-    }
-
-    @Test
-    void rejectsCartNotBelongingToHotel() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-99", 42L))
-                .thenReturn(Optional.empty());
-
-        TaskRequest req = request("CRT-99", 3, "Room 301", TaskType.CHECK_IN);
-
-        IllegalArgumentException ex = assertThrows(
-                IllegalArgumentException.class,
-                () -> service.sendTaskRequest(req, hotel)
-        );
-
-        assertEquals("Cart not found for this hotel.", ex.getMessage());
-        verify(mqttService, never()).dispatchTaskRequest(
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.anyInt(),
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.any(),
-                ArgumentMatchers.anyString());
-    }
-
-    @Test
-    void rejectsHardCodedPlaceholderCart() {
-        TaskService service = taskService();
-        Hotel hotel = hotel(42L);
-
-        // Hard-coded placeholder CRT-01 must never be accepted for a hotel
-        // that has not registered it.
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-01", 42L))
-                .thenReturn(Optional.empty());
-
-        TaskRequest req = request("CRT-01", 1, "Room 101", TaskType.CHECK_IN);
-
-        IllegalArgumentException ex = assertThrows(
-                IllegalArgumentException.class,
-                () -> service.sendTaskRequest(req, hotel)
-        );
-
-        assertEquals("Cart not found for this hotel.", ex.getMessage());
-        verify(mqttService, never()).dispatchTaskRequest(
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.anyInt(),
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.any(),
-                ArgumentMatchers.anyString());
-    }
-
-    @Test
-    void rejectsCartNotRegisteredToRequestingHotel() {
-        TaskService service = taskService();
-        Hotel requestingHotel = hotel(1L);
-        Hotel registeredHotel = hotel(2L);
-        Cart cartRegisteredToAnotherHotel = cart("CRT-10", registeredHotel.getHotelId());
-
-        when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId()))
-                .thenReturn(Optional.empty());
-
-        TaskRequest req = request("CRT-10", 3, "Room 301", TaskType.CHECK_IN);
-
-        IllegalArgumentException ex = assertThrows(
-                IllegalArgumentException.class,
-                () -> service.sendTaskRequest(req, requestingHotel)
-        );
-
-        assertEquals("Cart not found for this hotel.", ex.getMessage());
-        verify(cartRepository).findByCanonicalCartIdAndHotelHotelId("CRT-10", requestingHotel.getHotelId());
-        verify(mqttService, times(0)).dispatchTaskRequest(
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.anyInt(),
-                ArgumentMatchers.anyString(),
-                ArgumentMatchers.any(),
-                ArgumentMatchers.anyString());
-        assertEquals(registeredHotel.getHotelId(), cartRegisteredToAnotherHotel.getHotel().getHotelId());
+    private static TaskRequest request(String room) {
+        TaskRequest request = new TaskRequest();
+        request.setCartId("crt-10");
+        request.setRequestedFloor(3);
+        request.setRequestedRoom(room);
+        request.setTaskType(TaskType.CHECK_IN);
+        return request;
     }
 }

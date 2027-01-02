@@ -76,11 +76,14 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - [x] Take `floor` from `status` (stop resolving it from `bssids`; stop publishing `.../floor`)
 - [x] Send a `taskId` with every task (max 39 characters)
 - [x] Never publish to `/task` with Retain
-- [ ] Task ack: mark task SENT; if no `WAITING_FOR_ACCEPT` with that taskId within ~10 s, resend (cart ignores duplicates) or reassign
+- [x] Task ack: the request is saved as SENT; if the cart does not answer within 10 s, the backend sends a cancel and the request fails (NO_ANSWER)
+- [x] `IDLE` without `COMPLETED` for 15 s while a request is active: the task is lost (for example the cart restarted), the request fails (TASK_LOST)
+- [x] A cart that reports a task whose request has already ended gets the cancel again
 - [ ] `online:false`: mark cart unavailable, reassign its pending tasks. With `"reason":"update"`: show "updating", expect `online:true` within ~1 min
 - [ ] `up` smaller than the task's age: cart rebooted, task lost -> reassign
 - [x] Message with `ago`: event time = receive time - ago
-- [ ] Stuck in `WAITING_FOR_ACCEPT` for N minutes: send cancel, offer to next nearest cart
+- [x] Stuck in `WAITING_FOR_ACCEPT` for 1 minute: send cancel, the request fails (NOT_ACCEPTED)
+- [ ] After a failed request: offer it to the next nearest cart
 - [ ] `refused` (any value): offer the task to the next nearest cart
 - [x] Treat status as "latest state wins" (duplicates are harmless)
 - [ ] Nearest-cart selection: online && IDLE && fault NONE && EMPTY && battery OK && not updating, nearest `floor`

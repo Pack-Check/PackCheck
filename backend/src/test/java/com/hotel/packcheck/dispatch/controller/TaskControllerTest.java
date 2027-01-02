@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -72,6 +73,9 @@ class TaskControllerTest {
             "NOT_READY, 'Cart is not ready to accept tasks. Please try again shortly.'",
             "NO_ACK, 'Cart did not respond. Please try again.'",
             "UPDATING, 'Cart is updating its firmware. Please try again later.'",
+            "OFFLINE, 'Cart is offline. Please select another cart.'",
+            "OCCUPIED, 'Cart already has luggage on it. Please select another cart.'",
+            "FAULT, 'Cart reports a fault. Please select another cart.'",
             "INTERRUPTED, 'Task request could not be completed. Please try again.'",
             "DUPLICATE_TASK, 'A task request with this ID is already in progress.'"
     })
@@ -135,6 +139,20 @@ class TaskControllerTest {
         ResponseEntity<String> oversizedId = controller.createTask(auth, longTaskIdReq);
         assertEquals(HttpStatus.BAD_REQUEST, oversizedId.getStatusCode());
 
+        verifyNoInteractions(taskService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Room 402", "12A", "12045", "-1", "1 2"})
+    void returnsBadRequestForARoomTheCartCannotShow(String room) {
+        TaskController controller = new TaskController(taskService);
+        TaskRequest req = request("CRT-10", TaskType.CHECK_IN);
+        req.setRequestedRoom(room);
+
+        ResponseEntity<String> response = controller.createTask(adminAuth(1L), req);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("Room must be a number with 1 to 4 digits.", response.getBody());
         verifyNoInteractions(taskService);
     }
 }

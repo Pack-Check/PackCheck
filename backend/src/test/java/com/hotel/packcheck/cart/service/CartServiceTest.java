@@ -2,6 +2,7 @@ package com.hotel.packcheck.cart.service;
 
 import com.hotel.packcheck.cart.dto.CartResponse;
 import com.hotel.packcheck.cart.domain.Cart;
+import com.hotel.packcheck.cart.event.CartRemoved;
 import com.hotel.packcheck.hotel.domain.Hotel;
 import com.hotel.packcheck.cart.domain.CartMode;
 import com.hotel.packcheck.telemetry.mqtt.MqttService;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.Optional;
 
@@ -31,9 +33,12 @@ class CartServiceTest {
     @Mock
     private MqttService mqttService;
 
+    @Mock
+    private ApplicationEventPublisher events;
+
     @Test
     void addsNewCartUsingGlobalCartIdCheck() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Hotel hotel1 = hotel(1L, "Hotel One");
 
         when(cartRepository.existsByCanonicalCartId("CRT-10"))
@@ -49,7 +54,7 @@ class CartServiceTest {
 
     @Test
     void rejectsCartIdAlreadyRegisteredInAnyHotel() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Hotel hotel2 = hotel(2L, "Hotel Two");
 
         // CRT-10 already belongs to some hotel (same or another)
@@ -66,7 +71,7 @@ class CartServiceTest {
 
     @Test
     void rejectsCartIdLongerThan64Characters() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Hotel hotel1 = hotel(1L, "Hotel One");
 
         assertThrows(
@@ -77,7 +82,7 @@ class CartServiceTest {
 
     @Test
     void findCartInHotelReturnsEmptyForInvalidHotelId() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
 
         assertTrue(service.findCartInHotel("CRT-10", null).isEmpty());
         assertTrue(service.findCartInHotel("CRT-10", 0L).isEmpty());
@@ -86,7 +91,7 @@ class CartServiceTest {
 
     @Test
     void rejectsInvalidCartCharactersOnAdd() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Hotel hotel1 = hotel(1L, "Hotel One");
 
         assertThrows(IllegalArgumentException.class, () -> service.addCart("CRT/10", hotel1));
@@ -97,7 +102,7 @@ class CartServiceTest {
 
     @Test
     void removesCartUsingCanonicalIdAndHotel() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Cart cart = cart("CRT-10", 42L);
 
         when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))
@@ -106,11 +111,12 @@ class CartServiceTest {
         service.removeCart(" crt-10 ", 42L);
 
         verify(cartRepository).delete(cart);
+        verify(events).publishEvent(new CartRemoved(42L, "CRT-10"));
     }
 
     @Test
     void rejectsRemovingCartBelongingToAnotherHotel() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
 
         when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 99L))
                 .thenReturn(Optional.empty());
@@ -124,7 +130,7 @@ class CartServiceTest {
 
     @Test
     void updatesCartModeAndPublishesUsingHotelAndStoredCartId() {
-        CartService service = new CartService(cartRepository, mqttService);
+        CartService service = new CartService(cartRepository, mqttService, events);
         Cart cart = cart("CRT-10", 42L);
 
         when(cartRepository.findByCanonicalCartIdAndHotelHotelId("CRT-10", 42L))

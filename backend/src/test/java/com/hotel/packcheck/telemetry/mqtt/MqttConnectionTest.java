@@ -141,7 +141,7 @@ class MqttConnectionTest {
     }
 
     @Test
-    void persistentFailureStopsAfterBoundedAttempts() throws Exception {
+    void subscribingIsNeverGivenUpWhileConnected() throws Exception {
         startAndForgetCalls();
         IMqttToken refused = token(NOT_AUTHORIZED);
         when(client.subscribe(STATUS, 1)).thenReturn(refused);
@@ -151,8 +151,17 @@ class MqttConnectionTest {
             scheduler.runPending();
         }
 
-        verify(client, times(MqttConnection.MAX_SUBSCRIBE_ATTEMPTS)).subscribe(STATUS, 1);
-        assertEquals(0, scheduler.pending());
+        verify(client, times(10)).subscribe(STATUS, 1);
+        assertEquals(1, scheduler.pending());
+    }
+
+    @Test
+    void waitsLongerBetweenRetriesUpToAMinute() {
+        assertEquals(2L, MqttConnection.retryDelaySeconds(1));
+        assertEquals(4L, MqttConnection.retryDelaySeconds(2));
+        assertEquals(32L, MqttConnection.retryDelaySeconds(5));
+        assertEquals(60L, MqttConnection.retryDelaySeconds(6));
+        assertEquals(60L, MqttConnection.retryDelaySeconds(1_000_000));
     }
 
     @Test

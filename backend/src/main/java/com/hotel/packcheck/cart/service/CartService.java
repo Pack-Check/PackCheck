@@ -6,7 +6,9 @@ import com.hotel.packcheck.cart.domain.Cart;
 import com.hotel.packcheck.hotel.domain.Hotel;
 import com.hotel.packcheck.telemetry.mqtt.MqttService;
 import com.hotel.packcheck.cart.domain.CartRepository;
+import com.hotel.packcheck.cart.event.CartRemoved;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,9 +25,15 @@ public class CartService {
 
     private final CartRepository cartRepository;
     private final MqttService mqttService;
-    public CartService(CartRepository cartRepository,MqttService mqttService) {
+    private final ApplicationEventPublisher eventPublisher;
+
+    public CartService(
+            CartRepository cartRepository,
+            MqttService mqttService,
+            ApplicationEventPublisher eventPublisher) {
         this.cartRepository = cartRepository;
         this.mqttService = mqttService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -104,6 +112,7 @@ public class CartService {
                         ));
 
         cartRepository.delete(cart);
+        eventPublisher.publishEvent(new CartRemoved(hotelId, cart.getCanonicalCartId()));
     }
     @Transactional(readOnly = true)
     public CartCountResponse getCartCounts(Long hotelId) {

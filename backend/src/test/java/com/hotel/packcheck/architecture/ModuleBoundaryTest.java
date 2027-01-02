@@ -32,8 +32,6 @@ class ModuleBoundaryTest {
      * when an entry is no longer needed, so this list only ever shrinks.
      */
     private static final Set<String> TEMPORARY_EXCEPTIONS = Set.of(
-            // Phase 4 (dispatch): cart lookups through CartService
-            "dispatch.service.TaskService -> cart.domain.CartRepository",
             // Phase 5 (security): auth and account use account/hotel services
             "account.service.BellboyHeadService -> hotel.domain.HotelRepository",
             "auth.security.AdminUserDetailsService -> account.domain.AdminRepository",

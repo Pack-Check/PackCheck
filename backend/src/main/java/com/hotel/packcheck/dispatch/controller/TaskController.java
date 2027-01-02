@@ -49,6 +49,12 @@ public class TaskController {
                     .body("taskId must be at most " + MqttService.MAX_TASK_ID_LENGTH + " characters");
         }
 
+        if (!TaskService.isValidRoom(request.getRequestedRoom())) {
+            return ResponseEntity
+                    .badRequest()
+                    .body("Room must be a number with 1 to 4 digits.");
+        }
+
         try {
 
             taskService.sendTaskRequest(
@@ -85,6 +91,9 @@ public class TaskController {
             case "NOT_READY" -> "Cart is not ready to accept tasks. Please try again shortly.";
             case "NO_ACK" -> "Cart did not respond. Please try again.";
             case "UPDATING" -> "Cart is updating its firmware. Please try again later.";
+            case "OFFLINE" -> "Cart is offline. Please select another cart.";
+            case "OCCUPIED" -> "Cart already has luggage on it. Please select another cart.";
+            case "FAULT" -> "Cart reports a fault. Please select another cart.";
             case "INTERRUPTED" -> "Task request could not be completed. Please try again.";
             case "DUPLICATE_TASK" -> "A task request with this ID is already in progress.";
             default -> "Task request was rejected.";
