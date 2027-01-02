@@ -3,9 +3,11 @@
 Contract between the cart firmware (`firmware/`) and the backend. Architecture and device behaviour: [firmware.md](./firmware.md). Per-cart identities, broker ACLs, rotation, and revocation: [mqtt-security.md](./mqtt-security.md).
 
 Broker: EMQX Cloud Serverless (TLS, port 8883). One login per cart for production.
-Cart ID example: `CRT012026`. Hotel ID example: `1`. All topics: `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`
+Cart ID example: `CRT012026`. All topics: `packcheck/v1/cart/<cartId>/...`
 
-> **Migration / Compatibility:** Firmware without a valid `hotel_id` and matching per-cart MQTT credentials now fails closed and does not connect; run `provision` before use. The backend's `MQTT_LEGACY_TOPICS_ENABLED=true` option remains only for temporary legacy-topic consumers and does not enable cart authentication fallback. Set it to `false` for production.
+Cart IDs are unique across all hotels. The hotel is not in the topic: the backend looks it up from the registered cart.
+
+> **Do not set a Hotel ID on a cart.** Firmware built from `main` needs one to connect and then uses `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`, which the backend does not listen to. Keep carts on 0.15.4 until a separate firmware change removes the Hotel ID.
 
 ## Topics
 
@@ -61,24 +63,27 @@ QoS 1 everywhere. Keepalive 30 s. `taskId` is optional for the cart but needed f
 - Task details (floor/room/type) are hidden on the cart screen until the bellboy presses ACCEPT.
 
 ## Broker checklist (EMQX)
-- [ ] Only the backend account (`packcheck-backend`) may publish `packcheck/v1/hotel/+/cart/+/task` (deny everyone else)
-- [ ] Refuse retained publishes on `packcheck/v1/hotel/+/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
-- [ ] ACL: only the team OTA account (`packcheck-ota`) may publish `packcheck/v1/hotel/+/cart/+/ota`
-- [ ] Generate and verify deny-by-default ACLs with `firmware/tools/mqtt_acl.py` and run the live broker acceptance checklist (see [mqtt-security.md](./mqtt-security.md))
+- [ ] Only the backend account may publish `packcheck/v1/cart/+/task` (deny everyone else)
+- [ ] Refuse retained publishes on `packcheck/v1/cart/+/task` where the broker supports it (EMQX 5.1+ rule: action publish, retain true, permission deny). If the EMQX Cloud console offers no Retain option, this rests on the backend never setting Retain on tasks (backend checklist), so keep that covered by a backend test
+- [ ] ACL: only the team/backend account may publish `packcheck/v1/cart/+/ota`
 
 ## Backend checklist (Spring Boot)
-- [ ] Subscribe `packcheck/v1/hotel/+/cart/+/status`, `packcheck/v1/hotel/+/cart/+/online`, `packcheck/v1/hotel/+/cart/+/ota/state`
-- [ ] Take `floor` from `status` (stop resolving it from `bssids`; stop publishing `.../floor`)
-- [ ] Send a `taskId` with every task (max 39 characters)
-- [ ] Never publish to `/task` with Retain
+- [x] Subscribe `packcheck/v1/cart/+/status`, `packcheck/v1/cart/+/online`, `packcheck/v1/cart/+/ota/state`
+- [x] Keep the MQTT session for 1 h (clean start off), so messages sent during a short backend restart are not lost
+- [x] Publish `/mode` with Retain. On a cart's first status after a connect, send the registered mode again if the cart reports another one (only when `fault` is NONE or MAINTENANCE: SENSOR and CALIBRATION hide the mode)
+- [x] In a refusal, `taskId` is the rejected task: do not store it as the active task
+- [x] `updating` = live `ota/state` DOWNLOADING or REBOOTING; ignore retained replays; cleared when the cart connects
+- [x] Take `floor` from `status` (stop resolving it from `bssids`; stop publishing `.../floor`)
+- [x] Send a `taskId` with every task (max 39 characters)
+- [x] Never publish to `/task` with Retain
 - [ ] Task ack: mark task SENT; if no `WAITING_FOR_ACCEPT` with that taskId within ~10 s, resend (cart ignores duplicates) or reassign
 - [ ] `online:false`: mark cart unavailable, reassign its pending tasks. With `"reason":"update"`: show "updating", expect `online:true` within ~1 min
 - [ ] `up` smaller than the task's age: cart rebooted, task lost -> reassign
-- [ ] Message with `ago`: event time = receive time - ago
+- [x] Message with `ago`: event time = receive time - ago
 - [ ] Stuck in `WAITING_FOR_ACCEPT` for N minutes: send cancel, offer to next nearest cart
 - [ ] `refused` (any value): offer the task to the next nearest cart
-- [ ] Treat status as "latest state wins" (duplicates are harmless)
+- [x] Treat status as "latest state wins" (duplicates are harmless)
 - [ ] Nearest-cart selection: online && IDLE && fault NONE && EMPTY && battery OK && not updating, nearest `floor`
 - [ ] Frontend: `motion` is a snapshot from the last message, not live
 - [ ] OTA only from a team/admin account; never expose the `ota` topic to hotel staff accounts
-- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); every cart and backend instance uses independently provisioned credentials in all environments; set `MQTT_LEGACY_TOPICS_ENABLED=false`; remove any shared test login
+- [ ] Before hotel deployment: per-cart logins + ACL (cart may publish only `status`/`online`/`ota/state`, subscribe only to its own `task`/`mode`/`ota`; never `ota` publish); every cart and backend instance uses independently provisioned credentials in all environments; remove any shared test login

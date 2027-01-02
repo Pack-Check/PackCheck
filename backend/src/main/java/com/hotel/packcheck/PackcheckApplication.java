@@ -1,6 +1,6 @@
 package com.hotel.packcheck;
 
-import com.hotel.packcheck.config.MqttConfig;
+import com.hotel.packcheck.common.config.MqttConfig;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

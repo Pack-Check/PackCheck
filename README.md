@@ -127,11 +127,11 @@ network on a phone.
 ## How Everything Connects
 
 ```
-┌──────────┐   MQTT (TLS 8883)    ┌───────────────┐   REST/WS   ┌──────────┐
+┌──────────┐   MQTT (TLS 8883)    ┌───────────────┐    MQTT     ┌──────────┐
 │  ESP32   │ ──────────────────►  │  EMQX Cloud   │ ──────────► │ Backend  │
 │  Cart    │ ◄──────────────────  │  (broker)     │             │  :8080   │
 └──────────┘  task / mode / ota   └───────────────┘             └─────┬────┘
-                                                                      │ REST / WebSocket
+                                                                      │ REST
                                                                 ┌─────▼─────┐
                                                                 │ Frontend  │
                                                                 │  :3000    │
@@ -147,7 +147,7 @@ network on a phone.
 
 ## MQTT Topics
 
-All topics are `packcheck/v1/hotel/{hotelId}/cart/{id}/...`, QoS 1. Full contract with payloads:
+All topics are `packcheck/v1/cart/{cartId}/...`, QoS 1. Full contract with payloads:
 [`documentation/mqtt-contract.md`](documentation/mqtt-contract.md).
 
 | Topic | Direction | Retain | Payload |
@@ -180,7 +180,6 @@ Since firmware v0.15 the cart detects its floor itself (BLE beacons) and sends
 | DELETE | `/packcheck/floors` | ADMIN | Remove a floor |
 | GET | `/packcheck/carts/active/count` | Auth | Active cart count |
 | POST | `/packcheck/request` | Auth | Task management |
-| GET | `/ws/**` | Public | WebSocket endpoint |
 
 ---
 

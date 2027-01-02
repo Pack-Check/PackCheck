@@ -1,5 +1,7 @@
 # PackCheck MQTT Identities, ACLs & Credential Lifecycle
 
+> **Outdated topics:** the backend now uses `packcheck/v1/cart/<cartId>/...` (see [mqtt-contract.md](./mqtt-contract.md)). This page, `mqtt-acl/` and `firmware/tools/mqtt_acl.py` still use the Hotel ID form. Do not apply these rules to the broker until the firmware change that removes the Hotel ID.
+
 **Related docs:** [mqtt-contract.md](./mqtt-contract.md) · [firmware.md](./firmware.md) · [mqtt_acl.py](../firmware/tools/mqtt_acl.py)
 
 This document defines the production MQTT identity model, deny-by-default broker ACL policy, provisioning workflow, credential rotation, revocation, and acceptance verification for `packcheck/v1/hotel/<hotelId>/cart/<cartId>/...`.

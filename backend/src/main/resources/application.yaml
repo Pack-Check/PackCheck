@@ -2,6 +2,11 @@ spring:
   application:
     name: packcheck
 
+  # Local secrets: copy .env.example to .env (same folder as pom.xml) and fill it in.
+  # Optional, so Docker/CI keep using real environment variables.
+  config:
+    import: optional:file:.env[.properties]
+
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -10,7 +15,9 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      # Flyway (db/migration) owns the schema; Hibernate only checks that
+      # the tables match the entity classes and refuses to start if not.
+      ddl-auto: validate
     show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
@@ -45,17 +52,9 @@ mqtt:
   port: ${MQTT_PORT:8883}
   username: ${MQTT_USERNAME}
   password: ${MQTT_PASSWORD}
+  # The broker keeps this client's session for 1 h. Every running backend needs its own ID.
   client-id: ${MQTT_CLIENT_ID:packcheck-backend}
-  legacy-topics-enabled: ${MQTT_LEGACY_TOPICS_ENABLED:false}
   task-ack-timeout-ms: ${MQTT_TASK_ACK_TIMEOUT_MS:3000}
-
-  topics:
-    status: packcheck/v1/hotel/+/cart/+/status
-    online: packcheck/v1/hotel/+/cart/+/online
-    ota-state: packcheck/v1/hotel/+/cart/+/ota/state
-    task: packcheck/v1/hotel/+/cart/+/task
-    floor: packcheck/v1/hotel/+/cart/+/floor
-    mode: packcheck/v1/hotel/+/cart/+/mode
 
 jwt:
   secret: ${JWT_SECRET}
@@ -68,3 +67,4 @@ firebase:
 logging:
   level:
     org.springframework.security: ${SECURITY_LOG_LEVEL:INFO}
+    com.hotel.packcheck: ${APP_LOG_LEVEL:INFO}
