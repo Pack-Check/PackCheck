@@ -205,3 +205,15 @@ jobs:
           for test_file in "${tests[@]}"; do
             python -m unittest "$test_file" -v
           done
+      - name: Verify committed soak-test hardware artifacts (if present)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          artifact_dirs=(firmware/test-artifacts/run-*)
+          if ((${#artifact_dirs[@]} == 0)); then
+            echo "No hardware soak artifact bundles committed yet (issue #48 remains open pending physical run)."
+            exit 0
+          fi
+          for dir in "${artifact_dirs[@]}"; do
+            python firmware/tools/soak_test.py verify-artifacts "$dir" --min-hours 24
+          done

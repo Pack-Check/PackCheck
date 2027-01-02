@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import time
 from typing import Any, Deque, Iterable, List, Optional, Sequence, Tuple
@@ -25,9 +26,38 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 TIMESTAMP_PREFIX_RE = re.compile(
     r"^\[(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]\s*(?P<body>.*)$"
 )
+PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+AUTH_BEARER_RE = re.compile(
+    r"(?i)(\"?authorization\"?\s*[:=]\s*\"?\s*bearer\s+)([^\s\",;]+)"
+)
+URL_CREDENTIALS_RE = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@"
+)
 SECRET_KV_RE = re.compile(
-    r"(?i)(\"?(?:password|pass|passwd|secret|token|authorization)\"?\s*[:=]\s*)"
+    r"(?i)(\"?(?:password|pass|passwd|secret|token|authorization|"
+    r"api_key|apikey|access_key|private_key|signing_key|jwt)\"?\s*[:=]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+)
+REQUIRED_ARTIFACT_FILES = (
+    "soak.log",
+    "metadata.json",
+    "summary.json",
+    "summary.md",
+)
+REQUIRED_METADATA_FIELDS = (
+    "firmware_version",
+    "git_commit_sha",
+    "hardware",
+    "board_revision",
+    "cart_id",
+    "hotel_id",
+    "broker_host",
+    "power_mode",
+    "attached_hardware",
+    "environment",
 )
 BOOT_VERSION_RE = re.compile(r"Version\s*:\s*(\S+)")
 BOOT_IDF_RE = re.compile(r"ESP-IDF\s*:\s*(\S+)")
@@ -80,8 +110,50 @@ def utc_now_iso() -> str:
 
 
 def redact_secrets(text: str) -> str:
-    """Scrub secret-looking key/value pairs from logs and metadata."""
-    return SECRET_KV_RE.sub(r"\1[REDACTED]", text)
+    """Scrub private keys, URL credentials, bearer tokens, and secret KV pairs."""
+    redacted = PEM_PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", text)
+    redacted = URL_CREDENTIALS_RE.sub(r"\1[REDACTED]:[REDACTED]@", redacted)
+    redacted = AUTH_BEARER_RE.sub(r"\1[REDACTED]", redacted)
+    return SECRET_KV_RE.sub(r"\1[REDACTED]", redacted)
+
+
+def find_unredacted_secrets(text: str) -> List[str]:
+    """Return rule names for any secret-like material that is not redacted."""
+    findings: List[str] = []
+    if PEM_PRIVATE_KEY_RE.search(text):
+        findings.append("pem_private_key")
+    for m in URL_CREDENTIALS_RE.finditer(text):
+        if m.group(3) != "[REDACTED]":
+            findings.append("url_credentials")
+            break
+    for m in AUTH_BEARER_RE.finditer(text):
+        if m.group(2) != "[REDACTED]":
+            findings.append("bearer_token")
+            break
+    for m in SECRET_KV_RE.finditer(text):
+        val = m.group(2).strip("\"'")
+        if val != "[REDACTED]" and not val.lower().startswith("bearer "):
+            findings.append("secret_kv")
+            break
+    return findings
+
+
+def detect_git_commit_sha() -> str:
+    """Return current HEAD commit SHA if available, otherwise 'unspecified'."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        sha = result.stdout.strip()
+        if result.returncode == 0 and sha:
+            return sha
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unspecified"
 
 
 def strip_ansi(line: str) -> str:
@@ -125,6 +197,10 @@ def analyze_log_lines(
     target_hours: float = 24.0,
     max_heap_drop_kb: float = 16.0,
     max_heap_slope_kb_per_hour: float = -0.5,
+    max_min_heap_drop_kb: float = 16.0,
+    max_block_drop_kb: float = 16.0,
+    max_psram_drop_kb: float = 32.0,
+    max_psram_slope_kb_per_hour: float = -1.0,
     source: str = "firmware_log",
     metadata: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
@@ -139,6 +215,7 @@ def analyze_log_lines(
 
     mqtt_connects = 0
     mqtt_disconnects = 0
+    broker_disconnects = 0
     wifi_pauses = 0
     offline_kept = 0
     offline_flushes = 0
@@ -218,6 +295,7 @@ def analyze_log_lines(
             awaiting_hello_after_connect = True
         elif MQTT_DISCONNECTED_RE.search(body):
             mqtt_disconnects += 1
+            broker_disconnects += 1
             mqtt_currently_connected = False
             if awaiting_hello_after_connect:
                 missing_hellos += 1
@@ -266,7 +344,7 @@ def analyze_log_lines(
         span_s = 0
     duration_hours = span_s / 3600.0
 
-    # Heap trend (internal RAM)
+    # Heap trend (internal RAM, min free RAM, largest contiguous block, PSRAM)
     ram_samples = [(float(h["up_s"]), float(h["ram_kb"])) for h in heartbeats]
     psram_samples = [(float(h["up_s"]), float(h["psram_kb"])) for h in heartbeats]
     ram_start = heartbeats[0]["ram_kb"] if heartbeats else None
@@ -274,11 +352,33 @@ def analyze_log_lines(
     ram_min = min((h["min_ram_kb"] for h in heartbeats), default=None)
     ram_net_drop = (ram_start - ram_end) if (ram_start is not None and ram_end is not None) else None
     ram_slope = linear_slope_per_hour(ram_samples) if uptime_regressions == 0 else None
+
+    min_ram_start = heartbeats[0]["min_ram_kb"] if heartbeats else None
+    min_ram_end = heartbeats[-1]["min_ram_kb"] if heartbeats else None
+    min_ram_net_drop = (
+        (min_ram_start - min_ram_end)
+        if (min_ram_start is not None and min_ram_end is not None)
+        else None
+    )
+
     psram_start = heartbeats[0]["psram_kb"] if heartbeats else None
     psram_end = heartbeats[-1]["psram_kb"] if heartbeats else None
+    psram_net_drop = (
+        (psram_start - psram_end)
+        if (psram_start is not None and psram_end is not None)
+        else None
+    )
     psram_slope = linear_slope_per_hour(psram_samples) if uptime_regressions == 0 else None
+
     block_vals = [h["max_block_kb"] for h in heartbeats if h["max_block_kb"] is not None]
     min_max_block = min(block_vals) if block_vals else None
+    max_block_start = block_vals[0] if block_vals else None
+    max_block_end = block_vals[-1] if block_vals else None
+    max_block_net_drop = (
+        (max_block_start - max_block_end)
+        if (max_block_start is not None and max_block_end is not None)
+        else None
+    )
 
     # Counters from last heartbeat (if present) override lower-bound log counts
     last_hb = heartbeats[-1] if heartbeats else {}
@@ -295,7 +395,7 @@ def analyze_log_lines(
     else:
         reset_ok = True
 
-    # Heap stability check
+    # Heap stability check across free RAM, min free RAM, largest block, and PSRAM
     heap_ok: Optional[bool]
     if len(heartbeats) < 2:
         heap_ok = None
@@ -306,20 +406,41 @@ def analyze_log_lines(
             and duration_hours >= 0.5
             and ram_slope < max_heap_slope_kb_per_hour
         )
-        heap_ok = not (drop_fail or slope_fail)
+        min_heap_fail = (
+            min_ram_net_drop is not None and min_ram_net_drop > max_min_heap_drop_kb
+        )
+        block_fail = (
+            max_block_net_drop is not None and max_block_net_drop > max_block_drop_kb
+        )
+        psram_drop_fail = (
+            psram_net_drop is not None and psram_net_drop > max_psram_drop_kb
+        )
+        psram_slope_fail = (
+            psram_slope is not None
+            and duration_hours >= 0.5
+            and psram_slope < max_psram_slope_kb_per_hour
+        )
+        heap_ok = not (
+            drop_fail
+            or slope_fail
+            or min_heap_fail
+            or block_fail
+            or psram_drop_fail
+            or psram_slope_fail
+        )
 
-    # MQTT recovery check
+    # MQTT recovery check: require both broker outage (Wi-Fi intact) and Wi-Fi outage
     mqtt_ok: Optional[bool]
     if mqtt_connects == 0 and mqtt_disconnects == 0 and wifi_pauses == 0:
         mqtt_ok = None
     elif effective_dropped > 0:
         mqtt_ok = False
-    elif mqtt_disconnects > 0 and (
+    elif (broker_disconnects > 0 or wifi_pauses > 0) and (
         mqtt_currently_connected is not True or mqtt_connects == 0
     ):
         mqtt_ok = False
-    elif mqtt_disconnects == 0 and wifi_pauses == 0:
-        # Never exercised disconnect/reconnect recovery.
+    elif broker_disconnects == 0 or wifi_pauses == 0:
+        # Must exercise both a broker outage (Wi-Fi intact) and a Wi-Fi/AP outage.
         mqtt_ok = None
     else:
         mqtt_ok = True
@@ -354,16 +475,20 @@ def analyze_log_lines(
         "heap_stability": {
             "status": _status(heap_ok),
             "detail": (
-                f"samples={len(heartbeats)}, start={ram_start}KB, end={ram_end}KB, "
-                f"min={ram_min}KB, net_drop={ram_net_drop}KB, "
-                f"slope={round(ram_slope, 3) if ram_slope is not None else 'n/a'}KB/h, "
-                f"min_largest_block={min_max_block}KB"
+                f"samples={len(heartbeats)}, ram_start={ram_start}KB, ram_end={ram_end}KB, "
+                f"ram_min={ram_min}KB, ram_drop={ram_net_drop}KB, "
+                f"ram_slope={round(ram_slope, 3) if ram_slope is not None else 'n/a'}KB/h, "
+                f"min_ram_drop={min_ram_net_drop}KB, "
+                f"max_block_drop={max_block_net_drop}KB, "
+                f"min_largest_block={min_max_block}KB, "
+                f"psram_drop={psram_net_drop}KB, "
+                f"psram_slope={round(psram_slope, 3) if psram_slope is not None else 'n/a'}KB/h"
             ),
         },
         "mqtt_recovery": {
             "status": _status(mqtt_ok),
             "detail": (
-                f"connects={mqtt_connects}, disconnects={mqtt_disconnects}, "
+                f"connects={mqtt_connects}, broker_disconnects={broker_disconnects}, "
                 f"wifi_pauses={wifi_pauses}, end_connected={mqtt_currently_connected}, "
                 f"enqueue_failures={enqueue_failures}, dropped_oldest={effective_dropped}"
             ),
@@ -425,14 +550,22 @@ def analyze_log_lines(
             "ram_min_kb": ram_min,
             "ram_net_drop_kb": ram_net_drop,
             "ram_slope_kb_per_hour": round(ram_slope, 4) if ram_slope is not None else None,
+            "min_ram_start_kb": min_ram_start,
+            "min_ram_end_kb": min_ram_end,
+            "min_ram_net_drop_kb": min_ram_net_drop,
+            "max_block_start_kb": max_block_start,
+            "max_block_end_kb": max_block_end,
+            "max_block_net_drop_kb": max_block_net_drop,
             "min_largest_block_kb": min_max_block,
             "psram_start_kb": psram_start,
             "psram_end_kb": psram_end,
+            "psram_net_drop_kb": psram_net_drop,
             "psram_slope_kb_per_hour": round(psram_slope, 4) if psram_slope is not None else None,
         },
         "mqtt": {
             "connects": mqtt_connects,
             "disconnects": mqtt_disconnects,
+            "broker_disconnects": broker_disconnects,
             "wifi_pauses": wifi_pauses,
             "end_connected": mqtt_currently_connected,
             "offline_kept": offline_kept,
@@ -877,6 +1010,64 @@ def run_simulation(
 # ---------------------------------------------------------------------------
 
 
+def verify_artifact_dir(
+    artifact_dir: pathlib.Path,
+    *,
+    min_hours: float = 24.0,
+) -> Tuple[bool, List[str]]:
+    """Validate a committed hardware soak artifact bundle for release gating."""
+    errors: List[str] = []
+    if not artifact_dir.is_dir():
+        return False, [f"Artifact directory does not exist: {artifact_dir}"]
+
+    for name in REQUIRED_ARTIFACT_FILES:
+        path = artifact_dir / name
+        if not path.is_file():
+            errors.append(f"Missing required artifact file: {name}")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for finding in find_unredacted_secrets(text):
+            errors.append(f"Unredacted secret ({finding}) detected in {name}")
+
+    meta_path = artifact_dir / "metadata.json"
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid metadata.json: {exc}")
+            meta = {}
+        for field in REQUIRED_METADATA_FIELDS:
+            val = meta.get(field)
+            if not isinstance(val, str) or not val.strip() or val.strip().lower() == "unspecified":
+                errors.append(f"metadata.json missing required field: {field}")
+        if meta.get("physical_hardware") is not True:
+            errors.append("metadata.json physical_hardware must be true for release evidence")
+        if meta.get("credentials_recorded") is not False:
+            errors.append("metadata.json credentials_recorded must be false")
+
+    summary_path = artifact_dir / "summary.json"
+    if summary_path.is_file():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Invalid summary.json: {exc}")
+            summary = {}
+        if summary.get("overall") != "PASS":
+            errors.append(f"summary.json overall verdict is {summary.get('overall')!r}, expected 'PASS'")
+        duration_h = (summary.get("uptime") or {}).get("duration_hours", 0.0)
+        if not isinstance(duration_h, (int, float)) or duration_h < min_hours:
+            errors.append(
+                f"summary.json uptime.duration_hours={duration_h} is below required {min_hours}h"
+            )
+        mqtt = summary.get("mqtt") or {}
+        if (mqtt.get("broker_disconnects") or 0) < 1:
+            errors.append("summary.json must show at least 1 controlled broker disconnect (Wi-Fi intact)")
+        if (mqtt.get("wifi_pauses") or 0) < 1:
+            errors.append("summary.json must show at least 1 controlled Wi-Fi/AP outage")
+
+    return len(errors) == 0, errors
+
+
 def cmd_capture(args: argparse.Namespace) -> int:
     out_dir = pathlib.Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -885,15 +1076,37 @@ def cmd_capture(args: argparse.Namespace) -> int:
     summary_json_path = out_dir / "summary.json"
     summary_md_path = out_dir / "summary.md"
 
+    physical_hw = bool(args.port or args.physical_hardware)
+    git_sha = args.git_commit or detect_git_commit_sha()
+    controlled_events = []
+    for raw_ev in args.event or []:
+        if "=" in raw_ev:
+            label, ts_val = raw_ev.split("=", 1)
+            controlled_events.append({
+                "label": redact_secrets(label.strip()),
+                "timestamp_utc": ts_val.strip(),
+            })
+        else:
+            controlled_events.append({
+                "label": redact_secrets(raw_ev.strip()),
+                "timestamp_utc": utc_now_iso(),
+            })
+
     metadata = {
         "started_at_utc": utc_now_iso(),
         "firmware_version": args.firmware_version,
+        "git_commit_sha": git_sha,
         "hardware": args.hardware,
+        "board_revision": args.board_revision,
         "cart_id": args.cart_id,
         "hotel_id": args.hotel_id,
         "broker_host": args.broker_host,
         "power_mode": args.power_mode,
+        "attached_hardware": args.attached_hardware,
+        "environment": args.environment,
+        "physical_hardware": physical_hw,
         "target_duration_hours": args.target_hours,
+        "controlled_events": controlled_events,
         "notes": redact_secrets(args.notes or ""),
         "credentials_recorded": False,
     }
@@ -944,7 +1157,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     report = analyze_log_lines(
         captured,
         target_hours=args.target_hours,
-        source="hardware_capture" if args.port else "log_capture",
+        source="hardware_capture" if physical_hw else "log_capture",
         metadata=metadata,
     )
     summary_json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -961,6 +1174,10 @@ def cmd_analyze(args: argparse.Namespace) -> int:
             target_hours=args.target_hours,
             max_heap_drop_kb=args.max_heap_drop_kb,
             max_heap_slope_kb_per_hour=args.max_heap_slope_kb_per_hour,
+            max_min_heap_drop_kb=args.max_min_heap_drop_kb,
+            max_block_drop_kb=args.max_block_drop_kb,
+            max_psram_drop_kb=args.max_psram_drop_kb,
+            max_psram_slope_kb_per_hour=args.max_psram_slope_kb_per_hour,
             source=args.source,
         )
     if args.json_out:
@@ -974,6 +1191,20 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     if args.strict and report["overall"] != "PASS":
         return 1
     return 1 if report["overall"] == "FAIL" else 0
+
+
+def cmd_verify_artifacts(args: argparse.Namespace) -> int:
+    ok, errors = verify_artifact_dir(
+        pathlib.Path(args.artifact_dir),
+        min_hours=args.min_hours,
+    )
+    if ok:
+        print(f"PASS: {args.artifact_dir} meets issue #48 release-gate criteria.")
+        return 0
+    print(f"FAIL: {args.artifact_dir} failed issue #48 release-gate checks:", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    return 1
 
 
 def cmd_simulate(args: argparse.Namespace) -> int:
@@ -1018,11 +1249,26 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("--duration-seconds", type=int, default=0, help="Optional stop timer")
     cap.add_argument("--output-dir", required=True, help="Directory for soak artifacts")
     cap.add_argument("--firmware-version", default="0.15.3")
+    cap.add_argument("--git-commit", default="", help="Git commit SHA (auto-detected if omitted)")
     cap.add_argument("--hardware", default="ESP32-S3 N16R8")
+    cap.add_argument("--board-revision", default="unspecified")
     cap.add_argument("--cart-id", default="unspecified")
     cap.add_argument("--hotel-id", default="unspecified")
     cap.add_argument("--broker-host", default="unspecified")
     cap.add_argument("--power-mode", default="auto")
+    cap.add_argument("--attached-hardware", default="unspecified")
+    cap.add_argument("--environment", default="unspecified")
+    cap.add_argument(
+        "--physical-hardware",
+        action="store_true",
+        help="Mark piped/file capture as coming from real ESP32-S3 hardware",
+    )
+    cap.add_argument(
+        "--event",
+        action="append",
+        default=[],
+        help="Controlled event annotation (LABEL=UTC_ISO); repeatable",
+    )
     cap.add_argument("--target-hours", type=float, default=24.0)
     cap.add_argument("--notes", default="")
     cap.set_defaults(func=cmd_capture)
@@ -1033,10 +1279,22 @@ def build_parser() -> argparse.ArgumentParser:
     ana.add_argument("--target-hours", type=float, default=24.0)
     ana.add_argument("--max-heap-drop-kb", type=float, default=16.0)
     ana.add_argument("--max-heap-slope-kb-per-hour", type=float, default=-0.5)
+    ana.add_argument("--max-min-heap-drop-kb", type=float, default=16.0)
+    ana.add_argument("--max-block-drop-kb", type=float, default=16.0)
+    ana.add_argument("--max-psram-drop-kb", type=float, default=32.0)
+    ana.add_argument("--max-psram-slope-kb-per-hour", type=float, default=-1.0)
     ana.add_argument("--json-out", default=None)
     ana.add_argument("--md-out", default=None)
     ana.add_argument("--strict", action="store_true", help="Exit 1 on INCONCLUSIVE too")
     ana.set_defaults(func=cmd_analyze)
+
+    ver = sub.add_parser(
+        "verify-artifacts",
+        help="Validate a hardware soak artifact bundle against release-gate rules",
+    )
+    ver.add_argument("artifact_dir", help="Path to soak artifact directory")
+    ver.add_argument("--min-hours", type=float, default=24.0)
+    ver.set_defaults(func=cmd_verify_artifacts)
 
     sim = sub.add_parser("simulate", help="Run host-side MQTT recovery soak simulation")
     sim.add_argument("--hours", type=float, default=72.0)
